@@ -18,6 +18,7 @@ from starlette.templating import Jinja2Templates
 
 import databricks
 import log
+import mail
 from store import EmailTaken, Store
 
 HERE = Path(__file__).parent
@@ -194,7 +195,8 @@ def create_app() -> Starlette:
                 log.event(
                     "key_added", student=clean["email"], workspace=clean["host"], key_status=clean["status"]
                 )
-                return RedirectResponse(f"/me/{edit_token}?saved=new", 303)
+                mailed = await mail.send_link(clean["email"], f"{public_url}/me/{edit_token}", clean["host"])
+                return RedirectResponse(f"/me/{edit_token}?saved=new{'&mailed=1' if mailed else ''}", 303)
             except EmailTaken:
                 errors = taken
                 log.event("email_already_used", email=clean["email"])
@@ -222,6 +224,7 @@ def create_app() -> Starlette:
             errors=errors,
             link=link,
             saved=request.query_params.get("saved"),
+            mailed=request.query_params.get("mailed"),
         )
 
     async def edit_delete(request: Request):

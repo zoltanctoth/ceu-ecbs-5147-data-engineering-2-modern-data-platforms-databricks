@@ -24,6 +24,7 @@
     <label for="link"><b>Save your personal link now.</b> This is the last time you see it here. You will use it for the whole course, and to change your token or workspace address.</label>
     <div class="copy"><input id="link" readonly value="{{ link }}"><button type="button" data-copy="link">Copy link</button></div>
   </div>
+  {% if mailed %}<p class="lead">We also sent it to {{ entry.email }}. If it isn't there in a few minutes, look in your spam folder.</p>{% endif %}
   {% else %}
   <form method="post" data-busy="Checking with Databricks…">
     <h2>Change your key</h2>

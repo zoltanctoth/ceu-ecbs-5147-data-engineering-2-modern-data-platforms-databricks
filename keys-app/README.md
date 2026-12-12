@@ -11,6 +11,7 @@ A Starlette app with a SQLite database. Students hand in a Databricks token, and
 
 - Tokens are encrypted with `DE2_ENCRYPTION_KEY` before they are stored. Losing that key means losing the tokens.
 - Each student gets a personal link after handing in. Only its hash is stored, so a lost link is replaced from the admin page, not recovered.
+- The link and the workspace address are also emailed to the student. If that fails, handing in still works.
 - A token is checked with one read-only call to the workspace. Only Databricks workspace addresses are contacted.
 - The admin page answers only on `DE2_ADMIN_HOST`.
 - The secrets are part of the URLs, so keep the web server's own access log off. The app writes its own log instead.

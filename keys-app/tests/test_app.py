@@ -6,6 +6,7 @@ from cryptography.fernet import Fernet
 from starlette.testclient import TestClient
 
 import databricks
+import mail
 from app import create_app
 
 FORM, LIST, ADMIN = "form" * 8, "list" * 8, "admin" * 8
@@ -86,6 +87,43 @@ def test_hand_in_then_list(app, public):
     assert f'value="{link}"' not in later and 'name="host"' in later and 'name="token"' in later
     listing = public.get(f"/submissions/{LIST}").text
     assert "anna<wbr>@student.ceu.edu" in listing and "Works" in listing and TOKEN not in listing
+
+
+@pytest.fixture
+def smtp(monkeypatch):
+    for k, v in {
+        "DE2_SMTP_HOST": "smtp.test",
+        "DE2_MAIL_FROM": "noreply@x.test",
+        "DE2_MAIL_REPLY_TO": "z@y.test",
+    }.items():
+        monkeypatch.setenv(k, v)
+    sent = []
+    monkeypatch.setattr(mail, "_send", lambda m: sent.append(m) or "Ok")
+    return sent
+
+
+def test_link_is_mailed_without_the_token(public, smtp):
+    r = hand_in(public)
+    body = smtp[0].get_content()
+    assert smtp[0]["To"] == "anna@student.ceu.edu" and smtp[0]["Reply-To"] == "z@y.test"
+    assert (
+        f"https://public.test{edit_path(r)}\n" in body and f"https://{HOST}\n" in body and TOKEN not in body
+    )
+    assert "We also sent it" in public.get(r.headers["location"]).text
+
+
+def test_mail_failure_does_not_lose_the_key(app, public, smtp, monkeypatch, tmp_path):
+    monkeypatch.setattr(mail, "_send", lambda m: 1 / 0)
+    r = hand_in(public)
+    assert r.status_code == 303 and len(app.state.store.all()) == 1
+    assert "We also sent it" not in public.get(r.headers["location"]).text
+    assert "mail_failed" in read_log(tmp_path)
+
+
+def test_rejected_key_sends_no_mail(public, smtp, status):
+    status["value"] = databricks.REJECTED
+    hand_in(public)
+    assert smtp == []
 
 
 def read_log(tmp_path):
