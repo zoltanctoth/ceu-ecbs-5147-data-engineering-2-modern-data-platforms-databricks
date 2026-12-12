@@ -241,6 +241,8 @@ def world(monkeypatch, tmp_path):
         state["calls"].append((call, body))
         if state.get("status"):
             return httpx.Response(state["status"], json={"message": "no"})
+        if state.get("no_jobs") and "/jobs/" in call:
+            return httpx.Response(403, json={"message": "missing scope jobs"})
         if call.endswith("scim/v2/Me"):
             return httpx.Response(200, json={"userName": "anna@ceu.edu"})
         if call.endswith("workspace/import"):
@@ -329,6 +331,12 @@ def test_check_that_databricks_stops(world, store):
 def test_check_with_an_expired_token(world, store):
     world["status"] = 403
     assert "Hand in a new one" in check(store)["stage"]
+
+
+def test_copy_is_removed_when_the_token_cannot_run_jobs(world, store):
+    world["no_jobs"] = True
+    assert "Hand in a new one" in check(store)["stage"]
+    assert world["calls"][-1][0] == "2.0/workspace/delete"
 
 
 def test_check_without_a_review_does_not_count(world, store):

@@ -183,6 +183,13 @@ class Workspace:
     async def start(self, run_name: str, plan: dict, plain: dict[str, str]) -> tuple[int, str]:
         user = (await self.call("GET", "2.0/preview/scim/v2/Me"))["userName"]
         folder = f"/Users/{user}/.de2-verify/{run_name}"
+        try:
+            return await self._start(folder, plan, plain), folder
+        except CheckError:
+            await self.clean(folder)
+            raise
+
+    async def _start(self, folder: str, plan: dict, plain: dict[str, str]) -> int:
         contents = plain | {"plan.json": base64.b64encode(json.dumps(plan).encode()).decode()}
         parents = {str(PurePosixPath(p).parent) for p in contents} | {lab["folder"] for lab in plan["labs"]}
         for parent in sorted(parents):
@@ -213,7 +220,7 @@ class Workspace:
                 "timeout_seconds": RUN_SECONDS + 900,
             },
         )
-        return run["run_id"], folder
+        return run["run_id"]
 
     async def finish(self, run_id: int, every: float = 10) -> dict:
         while True:
