@@ -128,7 +128,7 @@ async def _validate(
             )
         elif status == databricks.LIMITED and strict:
             errors["token"] = (
-                "This token can't open and run your notebooks. Create a new one with the scopes workspace, jobs and scim."
+                "This token can't open and run your notebooks. Create a new one with the scopes workspace and jobs."
             )
     log.event("form_checked", accepted=not errors, key_status=status, errors=errors)
     return {"email": email, "host": host, "token": token, "status": status}, errors

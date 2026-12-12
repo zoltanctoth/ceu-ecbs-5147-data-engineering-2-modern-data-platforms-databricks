@@ -22,7 +22,7 @@ A Starlette app with a SQLite database. Students hand in a Databricks token, and
 - Handing in copies the whole course folder into the database, images left out. Every hand-in is kept, and the latest one counts.
 - Until the deadline students can hand in any number of times. After it, only those who haven't handed in that week yet, and it is marked late.
 - Labs are the notebooks whose name starts with `Lab`, after an optional number. The receipt lists cells that still have a `<FILL_IN>` placeholder.
-- A token needs the scopes `workspace`, `jobs` and `scim`.
+- A token needs the scopes `workspace` and `jobs`.
 - A student who deletes their key keeps their link and hand-ins. Deleting a student on the admin page removes everything.
 
 ## Verifying labs

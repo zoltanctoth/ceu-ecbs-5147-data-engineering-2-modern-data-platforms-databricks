@@ -44,15 +44,19 @@ def unsolved_cells(source: str, language: str) -> int:
     return sum(notebooks.is_blank(cell) for cell in notebooks.cells(source, language))
 
 
-async def fetch(host: str, token: str, folder: str) -> tuple[dict[str, str], list[dict]]:
-    """Return (files by path as base64, one {name, unsolved} per lab) of a course folder."""
-    async with httpx.AsyncClient(
+def _client(host: str, token: str) -> httpx.AsyncClient:
+    return httpx.AsyncClient(
         base_url=f"https://{host}/api/2.0/",
         headers={"Authorization": f"Bearer {token}"},
         timeout=30,
         follow_redirects=False,
         limits=httpx.Limits(max_connections=8),
-    ) as client:
+    )
+
+
+async def fetch(host: str, token: str, folder: str) -> tuple[dict[str, str], list[dict]]:
+    """Return (files by path as base64, one {name, unsolved} per lab) of a course folder."""
+    async with _client(host, token) as client:
         try:
             return await _fetch(client, folder)
         except httpx.HTTPError as e:
@@ -92,16 +96,40 @@ async def _find(client: httpx.AsyncClient, home: str, folder: str) -> str | None
     return None
 
 
+async def _home(client: httpx.AsyncClient, folder: str) -> tuple[str, str | None]:
+    """Return the student's home folder and the course in it. Asking who they are would need another scope."""
+    homes = [
+        o["path"]
+        for o in await _list(client, "/Users")
+        if o["object_type"] == "DIRECTORY" and "@" in o["name"]
+    ]
+    found = [(home, await _find(client, home, folder)) for home in homes[:20]]
+    if len(found) > 1:  # a workspace shared with others
+        found = [(home, root) for home, root in found if root] or found[:1]
+    if len(found) > 1:
+        log.event("several_homes", count=len(found))
+        raise HandInError(
+            "More than one person has this course in your workspace, so we can't tell which one is yours. Use your own workspace, or ask Zoltan."
+        )
+    if not found:
+        raise HandInError("We can't find your home folder in your workspace. Ask Zoltan to look at it.")
+    return found[0]
+
+
+async def home(host: str, token: str, folder: str) -> str:
+    async with _client(host, token) as client:
+        return (await _home(client, folder))[0]
+
+
 async def _fetch(client: httpx.AsyncClient, folder: str) -> tuple[dict[str, str], list[dict]]:
-    user = (await _get(client, "preview/scim/v2/Me"))["userName"]
-    root = await _find(client, f"/Users/{user}", folder)
+    home, root = await _home(client, folder)
     if not root:
         raise HandInError(
             f"There is no folder called “{folder}” in your workspace's home folder. Import the course, or give the folder its original name back."
         )
     # The setup of some courses looks for this file in the course folder and every folder above it.
     context, parent = None, root
-    while parent.startswith(f"/Users/{user}") and not context:
+    while parent.startswith(home) and not context:
         r = await client.get("workspace/export", params={"path": f"{parent}/{CONTEXT}", "format": "AUTO"})
         context = r.json().get("content") if r.status_code == 200 else None
         parent = parent.rsplit("/", 1)[0]

@@ -14,7 +14,7 @@
   {% if saved == "new" or entry.status != "working" or saved %}
   <p class="lead">
     {% if entry.status == "working" %}Databricks accepted it.
-    {% elif entry.status == "limited" %}Databricks accepted it, but it can't run your notebooks. Replace it below with one that has the scopes workspace, jobs and scim.
+    {% elif entry.status == "limited" %}Databricks accepted it, but it can't run your notebooks. Replace it below with one that has the scopes workspace and jobs.
     {% elif entry.status == "unchecked" %}It is saved, but Databricks didn't answer when we checked it.
     {% elif entry.status == "deleted" %}You deleted your token. Hand in a new one below to hand in labs.
     {% else %}It no longer works. Replace it below.{% endif %}

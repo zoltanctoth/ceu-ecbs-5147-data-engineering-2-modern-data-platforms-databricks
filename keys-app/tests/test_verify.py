@@ -243,8 +243,11 @@ def world(monkeypatch, tmp_path):
             return httpx.Response(state["status"], json={"message": "no"})
         if state.get("no_jobs") and "/jobs/" in call:
             return httpx.Response(403, json={"message": "missing scope jobs"})
-        if call.endswith("scim/v2/Me"):
-            return httpx.Response(200, json={"userName": "anna@ceu.edu"})
+        if call.endswith("workspace/list") and request.url.params["path"] == "/Users":
+            homes = [f"/Users/{n}" for n in ("Groups", "anna@ceu.edu", "0000-1111")]
+            return httpx.Response(
+                200, json={"objects": [{"path": h, "object_type": "DIRECTORY"} for h in homes]}
+            )
         if call.endswith("workspace/import"):
             state["files"][body["path"]] = base64.b64decode(body["content"])
         if call.endswith("runs/submit"):

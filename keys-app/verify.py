@@ -180,9 +180,8 @@ class Workspace:
             await asyncio.sleep(2 * 3**attempt)
         raise AssertionError
 
-    async def start(self, run_name: str, plan: dict, plain: dict[str, str]) -> tuple[int, str]:
-        user = (await self.call("GET", "2.0/preview/scim/v2/Me"))["userName"]
-        folder = f"/Users/{user}/.de2-verify/{run_name}"
+    async def start(self, home: str, run_name: str, plan: dict, plain: dict[str, str]) -> tuple[int, str]:
+        folder = f"{home}/.de2-verify/{run_name}"
         try:
             return await self._start(folder, plan, plain), folder
         except CheckError:
@@ -247,6 +246,16 @@ class Workspace:
                 await self.call("POST", "2.0/workspace/delete", json={"path": folder, "recursive": True})
             except CheckError:
                 log.event("check_folder_left_behind", folder=folder)
+
+
+async def find_home(host: str, token: str, folder: str) -> str:
+    try:
+        return await labs.home(host, token, folder)
+    except labs.HandInError as e:
+        raise CheckError(str(e)) from e
+    except httpx.HTTPError as e:
+        log.event("home_not_found", error=repr(e))
+        raise CheckError("Databricks didn't answer. Try again in a few minutes.") from e
 
 
 def run_plan(prepared: list[dict], catalog: str, leftovers: list[str]) -> dict:
@@ -387,7 +396,10 @@ async def check(store, entry: dict, check_id: int) -> None:
             store.update_check(check_id, stage="Starting your notebooks")
             left = [c for c in store.checks(entry["id"]) if not c["dropped"] and c["status"] != "running"]
             plan = run_plan(prepared, row["catalog"], [c["catalog"] for c in left])
-            run_id, folder = await workspace.start(row["catalog"], plan, plain)
+            home = await find_home(
+                entry["host"], store.decrypt(entry), store.originals()[row["week"]]["folder"]
+            )
+            run_id, folder = await workspace.start(home, row["catalog"], plan, plain)
             store.update_check(check_id, run_id=run_id, folder=folder, stage="Running your notebooks")
             log.event("check_started", check=check_id, week=row["week"], run=run_id, labs=len(plan["labs"]))
         answer = await workspace.finish(run_id)

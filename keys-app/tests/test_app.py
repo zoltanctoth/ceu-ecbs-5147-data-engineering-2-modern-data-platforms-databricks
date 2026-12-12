@@ -1,3 +1,4 @@
+import asyncio
 import base64
 import json
 import re
@@ -296,8 +297,6 @@ def workspace(monkeypatch):
         if state["status"] != 200:
             return httpx.Response(state["status"], json={"message": "no"})
         call, path = request.url.path.removeprefix("/api/2.0/"), request.url.params.get("path")
-        if call == "preview/scim/v2/Me":
-            return httpx.Response(200, json={"userName": HOME.removeprefix("/Users/")})
         if call == "workspace/export" and path not in files:
             return httpx.Response(404, json={"message": "no such file"})
         if call == "workspace/export":
@@ -366,6 +365,7 @@ def test_failed_hand_in_stores_nothing(app, public, workspace):
     assert "Try again" in public.post(f"{path}/hand-in/1").text
     workspace["status"] = 200
     workspace["files"].clear()
+    workspace["files"][f"{HOME}/notes"] = SOLVED
     assert "There is no folder called" in public.post(f"{path}/hand-in/1").text
     assert app.state.store.handins() == {}
 
@@ -395,7 +395,7 @@ def test_admin_changes_weeks(app, admin, public, workspace):
 def test_token_without_permissions_is_refused(app, public, status):
     status["value"] = databricks.LIMITED
     r = hand_in(public)
-    assert r.status_code == 422 and "workspace, jobs and scim" in r.text and app.state.store.all() == []
+    assert r.status_code == 422 and "workspace and jobs" in r.text and app.state.store.all() == []
 
 
 def test_verify_a_week(app, public, admin, workspace, monkeypatch):
@@ -486,3 +486,37 @@ def test_github_link_for_the_git_lab(app, public, workspace):
         'value="https://github.com/a/b"'
         in public.post(f"{path}/repo/1", data={"repo": "github.com/a/b.git"}).text
     )
+
+
+def test_shared_workspace(app, public, workspace):
+    path = edit_path(hand_in(public))
+    workspace["files"]["/Users/ben@ceu.edu/notes"] = SOLVED
+    public.post(f"{path}/hand-in/1")
+    assert len(app.state.store.handins(1)[1]) == 1
+    workspace["files"][f"/Users/ben@ceu.edu/{COURSE}/03 Lab - Tables"] = SOLVED
+    assert "which one is yours" in public.post(f"{path}/hand-in/1").text
+
+
+@pytest.mark.parametrize(
+    ("answers", "expected"),
+    [
+        ([(200, "{}"), (200, "{}")], "working"),
+        ([(200, "{}"), (403, "required scopes: jobs")], "limited"),
+        ([(403, "required scopes: workspace"), (200, "{}")], "limited"),
+        ([(403, "Invalid access token")], "rejected"),
+        ([(401, "")], "rejected"),
+        ([(503, "")], "unchecked"),
+    ],
+)
+def test_token_check(monkeypatch, answers, expected):
+    left, real = list(answers), httpx.AsyncClient
+
+    def handler(request):
+        assert request.url.path.startswith("/api/2.")
+        code, text = left.pop(0)
+        return httpx.Response(code, text=text)
+
+    monkeypatch.setattr(
+        databricks.httpx, "AsyncClient", lambda **kw: real(**kw | {"transport": httpx.MockTransport(handler)})
+    )
+    assert asyncio.run(databricks._check_token(HOST, TOKEN))[0] == expected
