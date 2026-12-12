@@ -52,6 +52,34 @@
             {% if blank %}{{ blank|length }} of {{ w.handin.labs|length }} labs still {{ "has" if blank|length == 1 else "have" }} placeholders in them:{% else %}We copied {{ w.handin.labs|length }} labs, with no placeholders left.{% endif %}</p>
           {% if blank %}<ul>{% for lab in blank %}<li>{{ lab.name }}: {{ lab.unsolved }} {{ "cell" if lab.unsolved == 1 else "cells" }} to solve</li>{% endfor %}</ul>{% endif %}
         </div>
+        {% set c = w.check %}{% set me = "/me/" ~ link.rsplit('/', 1)[1] %}
+        {% if w.wants_repo %}
+        <form method="post" action="{{ me }}/repo/{{ w.week }}" class="repo">
+          <label for="repo-{{ w.week }}">Your GitHub repository</label>
+          <p class="hint">For the Git lab. The repository must be public.</p>
+          <div class="copy"><input id="repo-{{ w.week }}" name="repo" required inputmode="url" autocomplete="off" spellcheck="false" value="{{ "https://github.com/" ~ w.repo if w.repo else "" }}" placeholder="https://github.com/your-name/databricks_devops"><button>Save link</button></div>
+        </form>
+        {% endif %}
+        {% if w.can_check or c %}
+        <div class="verify">
+          {% if c and c.status == "running" %}
+          <p><b>Your check is running.</b> {{ c.stage }}. <a href="{{ me }}/checks/{{ c.id }}">See how far it is</a></p>
+          {% else %}
+          {% if c and c.status == "failed" %}<p class="error">{{ c.stage }} This try doesn't count.</p>{% endif %}
+          {% if w.report %}
+          {% set n = w.report.totals %}
+          <p><b>{{ n.solved }} of {{ n.tasks }} cells solved, {{ n.good_comments }} of {{ n.need_comment }} explained in a comment.</b>
+            {% if w.report.handin_id != w.handin.id %}This is about an earlier hand-in. {% endif %}<a href="{{ me }}/checks/{{ w.report.id }}">Read the report</a></p>
+          {% endif %}
+          {% if w.can_check and w.checks_left > 0 %}
+          <form method="post" action="{{ me }}/check/{{ w.week }}" data-busy="Starting…">
+            <button>{{ "Verify again" if w.report else "Verify my labs" }}</button>
+            <span class="hint">Runs a copy of your labs in your workspace, then Claude reviews your code and comments. {{ w.checks_left }} {{ "check" if w.checks_left == 1 else "checks" }} left for week {{ w.week }}.</span>
+          </form>
+          {% endif %}
+          {% endif %}
+        </div>
+        {% endif %}
         {% endif %}
       </li>
       {% endfor %}

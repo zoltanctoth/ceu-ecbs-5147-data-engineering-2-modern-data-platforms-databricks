@@ -100,6 +100,30 @@ button:disabled { opacity: 0.6; cursor: default; }
 .receipt ul { margin-top: 0.4rem; padding-left: 1.2rem; }
 .split .labs + form { padding-top: 2rem; border-top: 2px solid #b9ccc6; }
 
+.verify, .labs li .repo { grid-column: 1 / -1; }
+.labs .verify form { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem 1rem; }
+.labs .verify p + form { margin-top: 0.8rem; }
+.verify form .hint { flex: 1 1 16rem; margin: 0; }
+
+/* Report of a check */
+.report h1 { margin-top: 1rem; }
+.sums { display: flex; flex-wrap: wrap; gap: 1rem 3rem; margin: 2rem 0 1rem; }
+.sums dd { margin: 0; font-size: 1.8rem; font-weight: 650; }
+.lab { margin-top: 2rem; padding: 1.4rem 1.2rem; background: var(--paper); border-radius: 6px; }
+.lab h2 + p { margin-top: 0.5rem; }
+.cells { list-style: none; margin: 1rem 0 0; padding: 0; }
+.cells li { display: grid; grid-template-columns: 5rem minmax(0, 1fr); gap: 1rem; padding: 1rem 0; border-top: 2px solid var(--mist); }
+.cells p + p { margin-top: 0.4rem; }
+.marks { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+.mark { padding: 0.05rem 0.6rem; border-radius: 4px; background: var(--mist); font-weight: 600; }
+.mark.solved, .mark.comment-good { background: #c5ded5; }
+.mark.wrong, .mark.run-failed { background: #f6d9d4; color: #7e1c10; }
+.mark.comment-weak, .mark.comment-missing { background: var(--brass); }
+.later { margin-top: 0.4rem; padding-top: 1rem; border-top: 2px solid var(--mist); }
+.report details { margin-top: 0.6rem; }
+.report summary { cursor: pointer; }
+.report pre { margin-top: 0.4rem; padding: 0.8rem; background: #f4f9f7; border-radius: 6px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 0.85rem; }
+
 /* Submissions wall, made to be projected */
 .wall main { padding: clamp(1.5rem, 5vw, 4rem); }
 .wall header p { margin-top: 0.6rem; font-size: 1.2rem; }
@@ -140,5 +164,6 @@ button:disabled { opacity: 0.6; cursor: default; }
   .entries summary { grid-template-columns: 1fr; gap: 0.1rem; }
   .labs > ol > li, .week { grid-template-columns: 1fr; }
   .copy { flex-wrap: wrap; }
+  .cells li { grid-template-columns: 1fr; gap: 0.3rem; }
   .copy input { flex-basis: 100%; }
 }

@@ -11,6 +11,8 @@ from starlette.testclient import TestClient
 import databricks
 import labs
 import mail
+import review
+import verify
 from app import create_app
 
 FORM, LIST, ADMIN = "form" * 8, "list" * 8, "admin" * 8
@@ -296,6 +298,8 @@ def workspace(monkeypatch):
         call, path = request.url.path.removeprefix("/api/2.0/"), request.url.params.get("path")
         if call == "preview/scim/v2/Me":
             return httpx.Response(200, json={"userName": HOME.removeprefix("/Users/")})
+        if call == "workspace/export" and path not in files:
+            return httpx.Response(404, json={"message": "no such file"})
         if call == "workspace/export":
             return httpx.Response(200, json={"content": base64.b64encode(files[path].encode()).decode()})
         children = {}
@@ -392,3 +396,93 @@ def test_token_without_permissions_is_refused(app, public, status):
     status["value"] = databricks.LIMITED
     r = hand_in(public)
     assert r.status_code == 422 and "workspace, jobs and scim" in r.text and app.state.store.all() == []
+
+
+def test_verify_a_week(app, public, admin, workspace, monkeypatch):
+    path = edit_path(hand_in(public))
+    other = edit_path(hand_in(public, email="ben@ceu.edu"))
+    public.post(f"{path}/hand-in/1")
+    page = public.get(path).text
+    assert "Verify my labs" not in page and public.post(f"{path}/check/1").status_code == 404
+    assert "Week 2: There is no folder" in admin.post(f"/de2-admin/{ADMIN}/1/originals").text
+    assert app.state.store.originals().keys() == {1}
+    assert "Verify my labs" not in public.get(path).text  # no API key yet
+    monkeypatch.setenv("DE2_ANTHROPIC_API_KEY", "sk-test")
+    monkeypatch.setenv("DE2_REVIEW_MODEL", "a-model")
+
+    outcome = {"status": "failed", "stage": "Databricks didn't answer."}
+    report = {
+        "labs": [
+            {
+                "name": "03 Lab - Tables", "problem": "", "own_tables": False, "reviewed": True, "later": "Fine.",
+                "tampering": False, "steps": [], "others": [{"cell": 2, "setup": True, "code": "c", "error": "boom"}],
+                "tasks": [{"cell": 3, "task": "Make it", "solution": "wrong", "comment": "weak",
+                           "why": "Because <b>x</b>", "run": "failed", "error": "[OOPS]"}],
+            }
+        ],
+        "problem": "",
+        "totals": {"tasks": 1, "solved": 0, "wrong": 1, "not_solved": 0, "need_comment": 1, "good_comments": 0,
+                   "failed": 2},
+    }  # fmt: skip
+
+    async def fake_check(store, entry, check_id):
+        store.update_check(check_id, **outcome)
+
+    monkeypatch.setattr(verify, "check", fake_check)
+    assert review.available()
+    assert "3 checks left" in public.get(path).text
+    assert "This try doesn't count" in public.post(f"{path}/check/1").text
+    assert "3 checks left" in public.get(path).text
+
+    outcome.update(status="done", stage="Done", report=json.dumps(report))
+    for left in ("2 checks left", "1 check left", "Read the report"):
+        r = public.post(f"{path}/check/1", follow_redirects=False)
+        assert r.status_code == 303 and left in public.get(path).text
+    shown = public.get(r.headers["location"]).text
+    for text in (
+        "0 of 1",
+        "Not right yet",
+        "Comment needs more",
+        "[OOPS]",
+        "Because &lt;b&gt;x",
+        "The setup failed",
+    ):
+        assert text in shown
+    assert "used all 3 checks" in public.post(f"{path}/check/1").text
+    check_id = r.headers["location"].rsplit("/", 1)[1]
+    assert public.get(f"{other}/checks/{check_id}").status_code == 404
+    assert public.get(f"/de2-admin/{ADMIN}/checks/{check_id}").status_code == 404
+    assert "[OOPS]" in admin.get(f"/de2-admin/{ADMIN}/checks/{check_id}").text
+    assert "0 of 1 solved" in admin.get(f"/de2-admin/{ADMIN}").text
+    admin.post(f"/de2-admin/{ADMIN}/1/delete")
+    assert app.state.store.checks() == []
+
+
+def test_restart_during_a_check(app, public, workspace, monkeypatch):
+    path = edit_path(hand_in(public))
+    public.post(f"{path}/hand-in/1")
+    store, resumed = app.state.store, []
+    waiting, running = store.add_check(1, 1, 1), store.add_check(1, 1, 1)
+    store.update_check(running, run_id=7, folder="/Users/a/x")
+
+    async def fake_check(store, entry, check_id):
+        resumed.append(check_id)
+
+    monkeypatch.setattr(verify, "check", fake_check)
+    with TestClient(app, base_url="https://public.test"):
+        pass
+    assert resumed == [running] and store.check(waiting)["status"] == "failed"
+
+
+def test_github_link_for_the_git_lab(app, public, workspace):
+    path = edit_path(hand_in(public))
+    public.post(f"{path}/hand-in/1")
+    assert "GitHub repository" not in public.get(path).text
+    assert public.post(f"{path}/repo/1", data={"repo": "https://github.com/a/b"}).status_code == 404
+    workspace["files"][f"{HOME}/school/{COURSE}/13 Lab - Git Folders and GitHub"] = SOLVED
+    public.post(f"{path}/hand-in/1")
+    assert "Paste the address" in public.post(f"{path}/repo/1", data={"repo": "nope"}).text
+    assert (
+        'value="https://github.com/a/b"'
+        in public.post(f"{path}/repo/1", data={"repo": "github.com/a/b.git"}).text
+    )

@@ -25,6 +25,24 @@ A Starlette app with a SQLite database. Students hand in a Databricks token, and
 - A token needs the scopes `workspace`, `jobs` and `scim`.
 - A student who deletes their key keeps their link and hand-ins. Deleting a student on the admin page removes everything.
 
+## Verifying labs
+
+Students start a check themselves, after handing in. It is feedback, not a grade. Each student has 3 checks per week, and a check that breaks off doesn't count.
+
+1. `verify.py` compares the hand-in with the plain notebooks of the course, which the admin saves once with "Save as plain notebooks" under a student whose labs are unsolved.
+2. It uploads a copy to `.de2-verify` in the student's home folder and runs it as one serverless job. `driver.py` runs inside that job and goes through the labs cell by cell: an error doesn't stop the cells after it, and cells that still have a placeholder are skipped.
+3. Claude reviews the code and the comments of every lab (`review.py`). All counts in the report are made by our code, not by the review.
+
+What keeps the student's tables safe:
+
+- The setup always comes from the plain notebooks, and points to a new catalog `de2_verify_<random>`. The catalog and the copied folder are deleted after the run. If a run dies half way, the next check deletes what it left.
+- Labs that use tables from a lesson's hand-made job or pipeline read the student's own catalog. There only reading statements run.
+- A lab whose setup we don't recognize is not run at all.
+
+The Git lab has no code. Students save a link to their public repository, and `github.py` looks for the README, the pull request and the merge.
+
+Verify stays hidden until `DE2_ANTHROPIC_API_KEY` and `DE2_REVIEW_MODEL` are set and plain notebooks are saved.
+
 ## Run it locally
 
 Copy `.env.example` to `.env`, fill in the values, then:

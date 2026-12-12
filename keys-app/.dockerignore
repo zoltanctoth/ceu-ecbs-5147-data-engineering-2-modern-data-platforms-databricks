@@ -1,5 +1,10 @@
 *
 !app.py
+!driver.py
+!github.py
+!notebooks.py
+!review.py
+!verify.py
 !databricks.py
 !log.py
 !labs.py

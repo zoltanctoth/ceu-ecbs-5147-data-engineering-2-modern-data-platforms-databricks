@@ -11,7 +11,7 @@
     </div>
   </header>
 
-  {% set notes = {"saved": "Changes saved.", "deleted": "Student deleted.", "deleted-all": "Everything deleted.", "checked": "All keys checked.", "courses": "Weeks saved."} %}
+  {% set notes = {"saved": "Changes saved.", "deleted": "Student deleted.", "deleted-all": "Everything deleted.", "checked": "All keys checked.", "courses": "Weeks saved.", "originals": "Plain notebooks saved."} %}
   {% if notes.get(done) %}<p class="note" role="status">{{ notes[done] }}</p>{% endif %}
   {% if problem %}<p class="note bad" role="alert">{{ problem }}</p>{% endif %}
   {% if new_link %}
@@ -32,6 +32,7 @@
     </div>
     {% endfor %}
     <button class="primary">Save weeks</button>
+    <p class="hint">{% if originals %}Students can verify week {{ originals|sort|join(", ") }}{% if not review_ready %} as soon as the Claude API key is set{% endif %}.{% else %}Verify is off until you save the plain notebooks from a workspace with unsolved labs. The button is under that student below.{% endif %}</p>
   </form>
 
   {% if entries %}
@@ -48,7 +49,9 @@
           <div class="field">
             <b>Labs handed in</b>
             {% for week, h in handins.get(e.id, {})|dictsort %}
-            <p>Week {{ week }}, {{ h.created_at|when }}{% if h.late %}, <span class="state-rejected">late</span>{% endif %}: {{ h.labs|length }} labs, {{ h.labs|sum(attribute="unsolved") }} cells not solved</p>
+            <p>Week {{ week }}, {{ h.created_at|when }}{% if h.late %}, <span class="state-rejected">late</span>{% endif %}: {{ h.labs|length }} labs, {{ h.labs|sum(attribute="unsolved") }} cells not solved
+              {% set mine = checks|selectattr("entry_id", "equalto", e.id)|selectattr("week", "equalto", week)|list %}
+              {% for c in mine %}<br><a href="{{ base }}/checks/{{ c.id }}">Check of {{ c.created_at|when }}</a>: {% if c.totals %}{{ c.totals.solved }} of {{ c.totals.tasks }} solved, {{ c.totals.good_comments }} explained, {{ c.totals.failed }} failed{% else %}{{ c.status }}{% endif %}{% endfor %}</p>
             {% else %}<p class="hint">None yet</p>{% endfor %}
           </div>
           <div class="field">
@@ -67,7 +70,8 @@
           </form>
           <div class="tools">
             <form method="post" action="{{ base }}/{{ e.id }}/new-link" data-confirm="Make a new personal link for {{ e.email }}? The old one stops working."><button>Make new personal link</button></form>
-            <form method="post" action="{{ base }}/{{ e.id }}/delete" data-confirm="Delete {{ e.email }} with their key and all their hand-ins?" class="danger"><button>Delete student</button></form>
+            <form method="post" action="{{ base }}/{{ e.id }}/originals" data-busy="Copying…" data-confirm="Use the notebooks in this workspace as the plain, unsolved ones that every hand-in is compared with?"><button>Save as plain notebooks</button></form>
+            <form method="post" action="{{ base }}/{{ e.id }}/delete" data-confirm="Delete {{ e.email }} with their key, hand-ins and checks?" class="danger"><button>Delete student</button></form>
           </div>
         </div>
       </details>

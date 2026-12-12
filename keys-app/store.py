@@ -40,6 +40,35 @@ CREATE TABLE IF NOT EXISTS handins (
     files BLOB NOT NULL,
     created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS originals (
+    week INTEGER PRIMARY KEY,
+    folder TEXT NOT NULL,
+    files BLOB NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS checks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    entry_id INTEGER NOT NULL,
+    handin_id INTEGER NOT NULL,
+    week INTEGER NOT NULL,
+    status TEXT NOT NULL,
+    stage TEXT NOT NULL,
+    catalog TEXT NOT NULL,
+    run_id INTEGER,
+    folder TEXT,
+    dropped INTEGER NOT NULL DEFAULT 0,
+    report TEXT,
+    cost REAL NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    finished_at TEXT
+);
+CREATE TABLE IF NOT EXISTS repos (
+    entry_id INTEGER NOT NULL,
+    week INTEGER NOT NULL,
+    repo TEXT NOT NULL,
+    PRIMARY KEY (entry_id, week)
+);
+CREATE INDEX IF NOT EXISTS checks_entry ON checks (entry_id, week);
 CREATE INDEX IF NOT EXISTS handins_entry ON handins (entry_id, week)
 """
 
@@ -182,12 +211,84 @@ class Store:
             row = db.execute("SELECT files FROM handins WHERE id = ?", (handin_id,)).fetchone()
         return json.loads(zlib.decompress(row["files"]))
 
+    # The plain notebooks of each course, to compare with
+
+    def set_original(self, week: int, folder: str, files: dict) -> None:
+        with self._db() as db:
+            db.execute(
+                "INSERT OR REPLACE INTO originals VALUES (?, ?, ?, ?)",
+                (week, folder, zlib.compress(json.dumps(files).encode()), _now()),
+            )
+
+    def originals(self) -> dict[int, dict]:
+        with self._db() as db:
+            rows = db.execute("SELECT week, folder, created_at FROM originals").fetchall()
+        return {r["week"]: dict(r) for r in rows}
+
+    def original_files(self, week: int) -> dict[str, str]:
+        with self._db() as db:
+            row = db.execute("SELECT files FROM originals WHERE week = ?", (week,)).fetchone()
+        return json.loads(zlib.decompress(row["files"]))
+
+    # The repository a student made in the Git lab, as owner/name
+
+    def set_repo(self, entry_id: int, week: int, repo: str) -> None:
+        with self._db() as db:
+            db.execute("INSERT OR REPLACE INTO repos VALUES (?, ?, ?)", (entry_id, week, repo))
+
+    def repos(self, entry_id: int) -> dict[int, str]:
+        with self._db() as db:
+            rows = db.execute("SELECT week, repo FROM repos WHERE entry_id = ?", (entry_id,)).fetchall()
+        return {r["week"]: r["repo"] for r in rows}
+
+    def mark_dropped(self, catalogs: list[str]) -> None:
+        with self._db() as db:
+            db.executemany("UPDATE checks SET dropped = 1 WHERE catalog = ?", [(c,) for c in catalogs])
+
+    # Checks: running, done or failed. Failed ones don't count towards the limit.
+
+    def add_check(self, entry_id: int, handin_id: int, week: int) -> int:
+        catalog = f"de2_verify_{secrets.token_hex(6)}"
+        with self._db() as db:
+            return db.execute(
+                "INSERT INTO checks (entry_id, handin_id, week, status, stage, catalog, created_at)"
+                " VALUES (?, ?, ?, 'running', 'Waiting to start', ?, ?)",
+                (entry_id, handin_id, week, catalog, _now()),
+            ).lastrowid
+
+    def update_check(self, check_id: int, **values) -> None:
+        if values.get("status") in ("done", "failed"):
+            values["finished_at"] = _now()
+        names = ", ".join(f"{name} = ?" for name in values)
+        with self._db() as db:
+            db.execute(f"UPDATE checks SET {names} WHERE id = ?", (*values.values(), check_id))
+
+    def check(self, check_id: int) -> dict | None:
+        with self._db() as db:
+            row = db.execute("SELECT * FROM checks WHERE id = ?", (check_id,)).fetchone()
+        return dict(row) if row else None
+
+    def checks(self, entry_id: int | None = None) -> list[dict]:
+        """Newest first, without the reports."""
+        where, args = ("WHERE entry_id = ?", (entry_id,)) if entry_id is not None else ("", ())
+        with self._db() as db:
+            rows = db.execute(
+                "SELECT id, entry_id, handin_id, week, status, stage, catalog, run_id, dropped, cost, created_at,"
+                f" finished_at, json_extract(report, '$.totals') AS totals FROM checks {where} ORDER BY id DESC",
+                args,
+            ).fetchall()
+        return [dict(r) | {"totals": json.loads(r["totals"]) if r["totals"] else None} for r in rows]
+
     def delete(self, entry_id: int) -> None:
         with self._db() as db:
+            db.execute("DELETE FROM checks WHERE entry_id = ?", (entry_id,))
+            db.execute("DELETE FROM repos WHERE entry_id = ?", (entry_id,))
             db.execute("DELETE FROM handins WHERE entry_id = ?", (entry_id,))
             db.execute("DELETE FROM entries WHERE id = ?", (entry_id,))
 
     def delete_all(self) -> None:
         with self._db() as db:
+            db.execute("DELETE FROM checks")
+            db.execute("DELETE FROM repos")
             db.execute("DELETE FROM handins")
             db.execute("DELETE FROM entries")

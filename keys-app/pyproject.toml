@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "Collects Databricks access tokens from students of a CEU class"
 requires-python = ">=3.13,<3.14"
 dependencies = [
+    "anthropic>=2.20.0",
     "cryptography",
     "httpx",
     "jinja2",

@@ -1,9 +1,11 @@
 """Collects Databricks tokens from a class: student form, submissions list and admin page."""
 
 import asyncio
+import json
 import os
 import re
 import secrets
+from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
 
@@ -16,9 +18,12 @@ from starlette.staticfiles import StaticFiles
 from starlette.templating import Jinja2Templates
 
 import databricks
+import github
 import labs
 import log
 import mail
+import review
+import verify
 from labs import VIENNA
 from store import EmailTaken, Store
 
@@ -140,7 +145,8 @@ def create_app() -> Starlette:
     admin_base = f"/de2-admin/{admin_secret}"
     data_dir = Path(os.environ.get("DE2_DATA_DIR", "data"))
     encryption_key = os.environ["DE2_ENCRYPTION_KEY"]
-    log.setup(data_dir, [form_secret, list_secret, admin_secret, encryption_key])
+    known = [form_secret, list_secret, admin_secret, encryption_key, os.environ.get("DE2_ANTHROPIC_API_KEY")]
+    log.setup(data_dir, [value for value in known if value])
     store = Store(data_dir / "keys.db", encryption_key)
     log.event("started", entries=len(store.all()), public_url=public_url, admin_host=admin_host)
 
@@ -178,16 +184,51 @@ def create_app() -> Starlette:
             request, name, context | {"static": static}, status_code=status_code
         )
 
+    # Checks run in the background, so a student can close the page.
+    running: set[asyncio.Task] = set()
+
+    def start_check(entry: dict, check_id: int) -> None:
+        task = asyncio.create_task(verify.check(store, entry, check_id))
+        running.add(task)
+        task.add_done_callback(running.discard)
+
+    @asynccontextmanager
+    async def lifespan(_):
+        for c in store.checks():
+            if c["status"] != "running":
+                continue
+            entry = store.get(c["entry_id"])
+            if c["run_id"] and not c["dropped"] and entry:
+                log.event("check_resumed", check=c["id"])
+                start_check(entry, c["id"])
+            else:
+                store.update_check(
+                    c["id"], status="failed", stage="We restarted the app during this check. Start it again."
+                )
+        yield
+
     handing_in: set[tuple[int, int]] = set()
 
     def weeks_of(entry: dict) -> list[dict]:
         done = store.handins(entry["id"]).get(entry["id"], {})
+        checks, ready = store.checks(entry["id"]), store.originals() if review.available() else {}
+        repos = store.repos(entry["id"])
+        mine = {w: [c for c in checks if c["week"] == w] for w in done}
         return [
             c
             | {
                 "handin": done.get(c["week"]),
                 "open": labs.is_open(c["deadline"], c["week"] in done),
                 "past": labs.is_past(c["deadline"]),
+                "check": next(iter(mine.get(c["week"], [])), None),
+                "report": next((m for m in mine.get(c["week"], []) if m["status"] == "done"), None),
+                "repo": repos.get(c["week"]),
+                "wants_repo": any(
+                    verify.is_git_lab(lab["name"]) for lab in done.get(c["week"], {}).get("labs", [])
+                ),
+                "can_check": c["week"] in done and c["week"] in ready,
+                "checks_left": verify.CHECKS_PER_WEEK
+                - sum(m["status"] in ("done", "running") for m in mine.get(c["week"], [])),
             }
             for c in store.courses()
             if c["folder"]
@@ -292,6 +333,59 @@ def create_app() -> Starlette:
         log.event("labs_handed_in", week=week, late=course["past"], files=len(files), labs=found)
         return RedirectResponse(f"/me/{request.path_params['secret']}?handed-in={week}#week-{week}", 303)
 
+    async def check_week(request: Request):
+        """Start a check of the latest hand-in."""
+        entry, week = require_student(request), request.path_params["week"]
+        course = next((w for w in weeks_of(entry) if w["week"] == week), None)
+        if not course or not course["can_check"]:
+            raise HTTPException(404)
+        problem = None
+        if any(c["status"] == "running" for c in store.checks(entry["id"])):
+            problem = "A check is still running. You can start the next one when it is done."
+        elif course["checks_left"] < 1:
+            problem = f"You have used all {verify.CHECKS_PER_WEEK} checks of this week."
+        elif entry["status"] == databricks.DELETED:
+            problem = "You deleted your token. Hand in a new one below, then try again."
+        if problem:
+            log.event("check_refused", week=week, reason=problem)
+            return await edit(request, {"week": week, "text": problem})
+        check_id = store.add_check(entry["id"], course["handin"]["id"], week)
+        log.event("check_asked", check=check_id, week=week, handin=course["handin"]["id"])
+        start_check(entry, check_id)
+        return RedirectResponse(f"/me/{request.path_params['secret']}/checks/{check_id}", 303)
+
+    async def set_repo(request: Request):
+        entry, week = require_student(request), request.path_params["week"]
+        if not any(w["week"] == week and w["wants_repo"] for w in weeks_of(entry)):
+            raise HTTPException(404)
+        repo = github.parse((await _form(request)).get("repo", "")[:300])
+        log.event("repo_set", week=week, repo=repo)
+        if not repo:
+            problem = "Paste the address of your repository. It looks like https://github.com/your-name/databricks_devops."
+            return await edit(request, {"week": week, "text": problem})
+        store.set_repo(entry["id"], week, repo)
+        return RedirectResponse(f"/me/{request.path_params['secret']}#week-{week}", 303)
+
+    def check_page(request: Request, check: dict | None, back: str):
+        if not check:
+            raise HTTPException(404)
+        course = next(c for c in store.courses() if c["week"] == check["week"])
+        return page(
+            request,
+            "check.html",
+            check=check,
+            course=course,
+            report=json.loads(check["report"]) if check["report"] else None,
+            student=store.get(check["entry_id"]),
+            back=back,
+        )
+
+    async def student_check(request: Request):
+        entry, check = require_student(request), store.check(request.path_params["check"])
+        if check and check["entry_id"] != entry["id"]:
+            raise HTTPException(404)
+        return check_page(request, check, f"/me/{request.path_params['secret']}")
+
     # Submissions list: never contains tokens
 
     async def submissions(request: Request):
@@ -315,6 +409,9 @@ def create_app() -> Starlette:
             base=admin_base,
             courses=store.courses(),
             handins=store.handins(),
+            checks=store.checks(),
+            originals=store.originals(),
+            review_ready=review.available(),
             **context,
         )
 
@@ -372,6 +469,29 @@ def create_app() -> Starlette:
         link = f"{public_url}/me/{store.reset_edit_token(entry['id'])}"
         log.event("personal_link_replaced")
         return admin_page(request, new_link=link, new_link_for=entry["email"])
+
+    async def admin_check(request: Request):
+        require_admin(request)
+        return check_page(request, store.check(request.path_params["check"]), admin_base)
+
+    async def admin_originals(request: Request):
+        """Take the plain course notebooks from this workspace, to compare hand-ins with."""
+        require_admin(request)
+        entry, taken, problems = require_entry(request), [], []
+        for c in store.courses():
+            if not c["folder"]:
+                continue
+            try:
+                files, found = await labs.fetch(entry["host"], store.decrypt(entry), c["folder"])
+            except labs.HandInError as e:
+                problems.append(f"Week {c['week']}: {e}")
+                continue
+            store.set_original(c["week"], c["folder"], files)
+            taken.append(c["week"])
+            log.event("original_saved", week=c["week"], files=len(files), labs=found)
+        if problems:
+            return admin_page(request, 422, problem=" ".join(problems))
+        return RedirectResponse(f"{admin_base}?done=originals", 303)
 
     async def admin_delete(request: Request):
         require_admin(request)
@@ -468,18 +588,24 @@ def create_app() -> Starlette:
             Route("/me/{secret}", edit, methods=["GET", "POST"]),
             Route("/me/{secret}/delete", edit_delete, methods=["POST"]),
             Route("/me/{secret}/hand-in/{week:int}", hand_in_week, methods=["POST"]),
+            Route("/me/{secret}/check/{week:int}", check_week, methods=["POST"]),
+            Route("/me/{secret}/repo/{week:int}", set_repo, methods=["POST"]),
+            Route("/me/{secret}/checks/{check:int}", student_check),
             Route("/submissions/{secret}", submissions),
             Route(admin_path, admin),
             Route(admin_path + "/courses", admin_courses, methods=["POST"]),
             Route(admin_path + "/recheck", admin_recheck, methods=["POST"]),
             Route(admin_path + "/export", admin_export, methods=["POST"]),
             Route(admin_path + "/delete-all", admin_delete_all, methods=["POST"]),
+            Route(admin_path + "/checks/{check:int}", admin_check),
+            Route(entry_path + "/originals", admin_originals, methods=["POST"]),
             Route(entry_path, admin_update, methods=["POST"]),
             Route(entry_path + "/reveal", admin_reveal, methods=["POST"]),
             Route(entry_path + "/new-link", admin_new_link, methods=["POST"]),
             Route(entry_path + "/delete", admin_delete, methods=["POST"]),
         ],
         exception_handlers={HTTPException: http_error},
+        lifespan=lifespan,
     )
     app.add_middleware(SecurityHeaders)
     app.add_middleware(log.RequestLog)

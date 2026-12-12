@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo
 import httpx
 
 import log
+import notebooks
 
 VIENNA = ZoneInfo("Europe/Vienna")
 # (folder in the student's workspace, deadline in Vienna time). Only the starting values: the admin page changes them.
@@ -19,8 +20,8 @@ DEFAULTS = {
     4: ("", "2027-02-07T23:59"),
     5: ("DevOps Essentials for Data Engineering", "2027-02-14T23:59"),
 }
+CONTEXT = ".learn-v2/context.json"
 LAB = re.compile(r"(\d+\s+)?Lab\b")
-BLANK = re.compile(r"<\s*FILL[-_ ]?IN\s*>", re.IGNORECASE)
 MAX_FILES, MAX_BYTES = 400, 20_000_000
 
 
@@ -38,16 +39,9 @@ def is_past(deadline: str, now: datetime | None = None) -> bool:
     return (now or datetime.now(UTC)) >= end
 
 
-def unsolved_cells(source: str) -> int:
+def unsolved_cells(source: str, language: str) -> int:
     """Count code cells that still have a <FILL_IN> placeholder."""
-    count = 0
-    for cell in re.split(r"^(?:#|--|//) COMMAND -+\s*$", source, flags=re.MULTILINE):
-        text = re.sub(
-            r"^(?:#|--|//) (?:Databricks notebook source.*|DBTITLE.*|MAGIC ?)", "", cell, flags=re.MULTILINE
-        )
-        if not text.lstrip().startswith("%md") and BLANK.search(text):
-            count += 1
-    return count
+    return sum(notebooks.is_blank(cell) for cell in notebooks.cells(source, language))
 
 
 async def fetch(host: str, token: str, folder: str) -> tuple[dict[str, str], list[dict]]:
@@ -105,6 +99,12 @@ async def _fetch(client: httpx.AsyncClient, folder: str) -> tuple[dict[str, str]
         raise HandInError(
             f"There is no folder called “{folder}” in your workspace's home folder. Import the course, or give the folder its original name back."
         )
+    # The setup of some courses looks for this file in the course folder and every folder above it.
+    context, parent = None, root
+    while parent.startswith(f"/Users/{user}") and not context:
+        r = await client.get("workspace/export", params={"path": f"{parent}/{CONTEXT}", "format": "AUTO"})
+        context = r.json().get("content") if r.status_code == 200 else None
+        parent = parent.rsplit("/", 1)[0]
     items, queue = [], [root]
     while queue:
         for o in await _list(client, queue.pop()):
@@ -125,13 +125,13 @@ async def _fetch(client: httpx.AsyncClient, folder: str) -> tuple[dict[str, str]
         if sum(map(len, contents)) > MAX_BYTES:
             raise HandInError("Your course folder is too big. Move your own files out of it.")
 
-    files, found = {}, []
+    files, found = {CONTEXT: context} if context else {}, []
     for o, content in zip(items, contents, strict=True):
         language = f".{o['language'].lower()}" if o["object_type"] == "NOTEBOOK" else ""
         files[o["path"].removeprefix(root + "/") + language] = content
         if o["object_type"] == "NOTEBOOK" and LAB.match(o["name"]):
             source = base64.b64decode(content).decode(errors="replace")
-            found.append({"name": o["name"], "unsolved": unsolved_cells(source)})
+            found.append({"name": o["name"], "unsolved": unsolved_cells(source, o["language"].lower())})
     if not found:
         raise HandInError(f"There are no labs in your “{folder}” folder. Import the course again.")
     return files, sorted(found, key=lambda lab: lab["name"])

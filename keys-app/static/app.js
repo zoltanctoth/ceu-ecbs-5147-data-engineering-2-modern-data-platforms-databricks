@@ -62,3 +62,7 @@ document.addEventListener("click", async (e) => {
     copyButton.hidden = !copyButton.hidden;
   }
 });
+
+// A check that is still running: look again every few seconds.
+const refresh = document.querySelector("[data-refresh]");
+if (refresh) setTimeout(() => location.reload(), refresh.dataset.refresh * 1000);
