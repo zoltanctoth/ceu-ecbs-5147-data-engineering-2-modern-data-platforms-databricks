@@ -84,7 +84,8 @@ def table_text(frame, rows=10):
 
 
 def short_error(error):
-    text = str(error).split("JVM stacktrace:")[0].strip() or type(error).__name__
+    text = re.sub(r"\x1b\[[0-9;]*m", "", str(error))  # terminal colours
+    text = text.split("JVM stacktrace:")[0].strip() or type(error).__name__
     name = type(error).__name__
     return (text if text.startswith("[") else f"{name}: {text}")[:900]
 

@@ -518,3 +518,7 @@ def test_week_of_jobs_needs_no_run(world, store):
 def test_bonus_labs_are_labs():
     assert all(labs.LAB.match(n) for n in [*built.LABS, "17 Lab (Bonus) - X", "Lab - X"])
     assert not any(labs.LAB.match(n) for n in ["12 Demo - Lab", "17 Demo - BONUS - X", "Labels"])
+
+
+def test_errors_have_no_colour_codes():
+    assert driver.short_error(ValueError("\x1b[31m! Row(1)\x1b[0m")) == "ValueError: ! Row(1)"
