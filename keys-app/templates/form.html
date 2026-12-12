@@ -27,7 +27,7 @@
   <form method="post" data-busy="Checking with Databricks…">
     {{ field("email", "Email", values.email, errors, "The one you use for this class.", "email", 'required autocomplete="email" data-engrave') }}
     {{ field("host", "Workspace address", values.host, errors, "Copy it from your browser while Databricks is open. Any page works.", "text", 'required inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://dbc-1234abcd-5678.cloud.databricks.com"') }}
-    {{ field("token", "Access token", "", errors, "We check that it works when you hand it in. It is stored encrypted, and only Zoltan can read it.", "password", 'required autocomplete="off" spellcheck="false"') }}
+    {{ field("token", "Access token", "", errors, "We check that it works when you hand it in. It is stored encrypted, and only Zoltan can read it.", "text", 'required autocomplete="off" spellcheck="false"') }}
     <button class="primary">Hand in key</button>
   </form>
 

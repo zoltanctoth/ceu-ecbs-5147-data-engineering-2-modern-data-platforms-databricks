@@ -65,7 +65,7 @@
           <form method="post" action="{{ base }}/{{ e.id }}" data-busy="Checking with Databricks…">
             <div class="field"><label for="email-{{ e.id }}">Email</label><input id="email-{{ e.id }}" name="email" type="email" required value="{{ e.email }}"></div>
             <div class="field"><label for="host-{{ e.id }}">Workspace address</label><input id="host-{{ e.id }}" name="host" required value="{{ e.host }}" spellcheck="false"></div>
-            <div class="field"><label for="token-{{ e.id }}">New token</label><p class="hint">Leave empty to keep the stored one.</p><input id="token-{{ e.id }}" name="token" type="password" autocomplete="off"></div>
+            <div class="field"><label for="token-{{ e.id }}">New token</label><p class="hint">Leave empty to keep the stored one.</p><input id="token-{{ e.id }}" name="token" type="text" autocomplete="off" spellcheck="false"></div>
             <button class="primary">Save changes</button>
           </form>
           <div class="tools">
