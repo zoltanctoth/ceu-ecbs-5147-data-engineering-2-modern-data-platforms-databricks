@@ -1,7 +1,6 @@
 // Tells the server log what happened here. Never send field values or the address, they hold secrets.
-const base = location.pathname.startsWith("/de2-admin/") ? "/de2-admin" : "";
 const report = (what, detail = "") =>
-  navigator.sendBeacon(`${base}/client-log`, new URLSearchParams({ what, detail, page: document.title }));
+  navigator.sendBeacon("/client-log", new URLSearchParams({ what, detail, page: document.title }));
 addEventListener("error", (e) => report("script_error", `${e.message} at line ${e.lineno}`));
 addEventListener("unhandledrejection", (e) => report("script_error", String(e.reason)));
 

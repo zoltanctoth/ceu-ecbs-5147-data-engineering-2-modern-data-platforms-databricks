@@ -22,7 +22,7 @@ _context: ContextVar[dict | None] = ContextVar("log_context", default=None)
 _known_secrets: list[str] = []
 
 _TOKEN = re.compile(r"\bd[a-z]{3}[0-9a-fA-F]{8,}(-\d+)?")
-_SECRET_PATH = re.compile(r"/(hand-in|submissions|me|de2-admin)/(?!static\b|client-log\b)[^/\s?\"'\\]+")
+_SECRET_PATH = re.compile(r"/(hand-in|submissions|me|de2-admin)/[^/\s?\"'\\]+")
 
 
 def setup(data_dir: Path, known_secrets: list[str]) -> None:

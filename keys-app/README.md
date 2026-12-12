@@ -7,7 +7,7 @@ A Starlette app with a SQLite database. Students hand in a Databricks token, and
 | Hand-in form | `/hand-in/<form secret>` | No |
 | A student's own labs and key | `/me/<personal link>` | No |
 | Submissions | `/submissions/<list secret>` | No |
-| Admin | `/admin` with a password, or `/de2-admin/<admin secret>` | On request |
+| Admin | `/admin` with a password | On request |
 
 - Tokens are encrypted with `DE2_ENCRYPTION_KEY` before they are stored. Losing that key means losing the tokens.
 - Each student gets a personal link after handing in. Only its hash is stored, so a lost link is replaced from the admin page, not recovered.

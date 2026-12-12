@@ -16,7 +16,7 @@ import review
 import verify
 from app import create_app
 
-FORM, LIST, ADMIN = "form" * 8, "list" * 8, "admin" * 8
+FORM, LIST = "form" * 8, "list" * 8
 TOKEN, TOKEN2 = "dapi" + "a" * 32, "dapi" + "b" * 32
 HOST = "dbc-1234abcd-5678.cloud.databricks.com"
 ENTRY = {"email": "Anna@student.ceu.edu", "host": f"https://{HOST}/browse?o=1", "token": TOKEN}
@@ -38,7 +38,6 @@ def app(monkeypatch, tmp_path, status):
     env = {
         "DE2_FORM_SECRET": FORM,
         "DE2_LIST_SECRET": LIST,
-        "DE2_ADMIN_SECRET": ADMIN,
         "DE2_ENCRYPTION_KEY": Fernet.generate_key().decode(),
         "DE2_PUBLIC_URL": "https://public.test",
         "DE2_ADMIN_HOST": "admin.test",
@@ -57,8 +56,16 @@ def public(app):
 
 
 @pytest.fixture
-def admin(app):
+def visitor(app):
+    """On the admin's hostname, but not logged in."""
     return TestClient(app, base_url="https://admin.test")
+
+
+@pytest.fixture
+def admin(app):
+    client = TestClient(app, base_url="https://admin.test", headers={"Sec-Fetch-Site": "same-origin"})
+    client.auth = ("teacher", "chalk")
+    return client
 
 
 def hand_in(client, **changes):
@@ -73,16 +80,15 @@ def edit_path(response):
 def test_wrong_secrets_are_404(public, admin):
     for path in ("/hand-in/x", "/submissions/x", "/me/x", f"/submissions/{FORM}", f"/hand-in/{LIST}"):
         assert public.get(path).status_code == 404
-    assert admin.get("/de2-admin/x").status_code == 404
-    assert admin.get(f"/de2-admin/{LIST}").status_code == 404
+    assert admin.get(f"/de2-admin/{LIST}").status_code == 404  # the old address of the admin page
 
 
 def test_admin_is_not_served_on_the_public_host(public, admin):
     hand_in(public)
-    assert public.get(f"/de2-admin/{ADMIN}").status_code == 404
+    assert public.get("/admin").status_code == 404
     for action in ("recheck", "export", "delete-all", "1", "1/reveal", "1/new-link", "1/delete"):
-        assert public.post(f"/de2-admin/{ADMIN}/{action}", data={"confirm": "delete all"}).status_code == 404
-    assert "anna@student.ceu.edu" in admin.get(f"/de2-admin/{ADMIN}").text
+        assert public.post(f"/admin/{action}", data={"confirm": "delete all"}).status_code == 404
+    assert "anna@student.ceu.edu" in admin.get("/admin").text
 
 
 def test_hand_in_then_list(app, public):
@@ -149,11 +155,11 @@ def test_log_tells_the_story_without_secrets(app, public, admin, status, tmp_pat
     public.get(f"{path}x")
     public.get(f"/hand-ins/{FORM}")
     public.post("/client-log", data={"what": "script_error", "detail": f"at {path} {TOKEN}"})
-    base = f"/de2-admin/{ADMIN}"
+    base = "/admin"
     for action in ("1/reveal", "1/new-link", "recheck", "export", "1/delete"):
         admin.post(f"{base}/{action}")
     text = read_log(tmp_path)
-    for secret in (TOKEN, TOKEN2, FORM, LIST, ADMIN, path.split("/")[-1]):
+    for secret in (TOKEN, TOKEN2, FORM, LIST, "chalk", path.split("/")[-1]):
         assert secret not in text
     events = [json.loads(line) for line in text.splitlines()]
     assert {e["event"] for e in events} >= {
@@ -213,7 +219,7 @@ def test_student_updates_and_deletes(app, public):
 
 def test_admin_actions(app, public, admin, status):
     old_path = edit_path(hand_in(public))
-    base, store = f"/de2-admin/{ADMIN}", app.state.store
+    base, store = "/admin", app.state.store
     assert TOKEN not in admin.get(base).text
     assert admin.post(f"{base}/1/reveal").json() == {"token": TOKEN}
     assert f"host  = https://{HOST}\ntoken = {TOKEN}" in admin.post(f"{base}/export").text
@@ -268,7 +274,7 @@ def test_parse_host(value, host):
 
 
 def test_short_secret_stops_startup(app, monkeypatch):
-    monkeypatch.setenv("DE2_ADMIN_SECRET", "short")
+    monkeypatch.setenv("DE2_LIST_SECRET", "short")
     with pytest.raises(RuntimeError):
         create_app()
 
@@ -343,11 +349,11 @@ def test_hand_in_labs(app, public, admin, workspace):
         "02 Demo - The Lab Environment.python", "Includes/data/a.csv",
     }  # fmt: skip
     assert base64.b64decode(files["03 Lab - Tables.python"]).decode() == SOLVED
-    assert "Week 1, " in admin.get(f"/de2-admin/{ADMIN}").text
+    assert "Week 1, " in admin.get("/admin").text
     assert "Labs of week 1" in public.get(f"/submissions/{LIST}").text
     public.post(f"{path}/delete")
     assert app.state.store.handins(1)
-    admin.post(f"/de2-admin/{ADMIN}/1/delete")
+    admin.post("/admin/1/delete")
     assert app.state.store.handins() == {}
 
 
@@ -384,7 +390,7 @@ def test_deadline_minute_is_included():
 
 def test_admin_changes_weeks(app, admin, public, workspace):
     path = edit_path(hand_in(public))
-    url = f"/de2-admin/{ADMIN}/courses"
+    url = "/admin/courses"
     data = {f"folder-{w}": f"Course {w}" for w in range(1, 6)} | {
         f"deadline-{w}": f"2027-03-0{w}T12:00" for w in range(1, 6)
     }
@@ -408,7 +414,7 @@ def test_verify_a_week(app, public, admin, workspace, monkeypatch):
     public.post(f"{path}/hand-in/1")
     page = public.get(path).text
     assert "Verify my labs" not in page and public.post(f"{path}/check/1").status_code == 404
-    assert "Week 2: There is no folder" in admin.post(f"/de2-admin/{ADMIN}/1/originals").text
+    assert "Week 2: There is no folder" in admin.post("/admin/1/originals").text
     assert app.state.store.originals().keys() == {1}
     assert "Verify my labs" not in public.get(path).text  # no API key yet
     monkeypatch.setenv("DE2_ANTHROPIC_API_KEY", "sk-test")
@@ -455,10 +461,10 @@ def test_verify_a_week(app, public, admin, workspace, monkeypatch):
     assert "used all 3 checks" in public.post(f"{path}/check/1").text
     check_id = r.headers["location"].rsplit("/", 1)[1]
     assert public.get(f"{other}/checks/{check_id}").status_code == 404
-    assert public.get(f"/de2-admin/{ADMIN}/checks/{check_id}").status_code == 404
-    assert "[OOPS]" in admin.get(f"/de2-admin/{ADMIN}/checks/{check_id}").text
-    assert "0 of 1 solved" in admin.get(f"/de2-admin/{ADMIN}").text
-    admin.post(f"/de2-admin/{ADMIN}/1/delete")
+    assert public.get(f"/admin/checks/{check_id}").status_code == 404
+    assert "[OOPS]" in admin.get(f"/admin/checks/{check_id}").text
+    assert "0 of 1 solved" in admin.get("/admin").text
+    admin.post("/admin/1/delete")
     assert app.state.store.checks() == []
 
 
@@ -526,46 +532,45 @@ def test_token_check(monkeypatch, answers, expected):
     assert asyncio.run(databricks._check_token(HOST, TOKEN))[0] == expected
 
 
-def test_admin_with_a_password(public, admin):
+def test_admin_with_a_password(public, visitor):
     hand_in(public)
     assert public.get("/admin", auth=("teacher", "chalk")).status_code == 404  # only on the admin's host
-    r = admin.get("/admin")
+    r = visitor.get("/admin")
     assert r.status_code == 401 and r.headers["www-authenticate"].startswith("Basic")
-    assert admin.get("/admin", auth=("teacher", "wrong")).status_code == 401
-    assert admin.get("/admin", headers={"Authorization": "Basic %%%"}).status_code == 401
-    admin.auth = ("teacher", "chalk")
-    page = admin.get("/admin").text
-    assert "anna@student.ceu.edu" in page and 'action="/admin/1/delete"' in page and ADMIN not in page
+    assert visitor.get("/admin", auth=("teacher", "wrong")).status_code == 401
+    assert visitor.get("/admin", headers={"Authorization": "Basic %%%"}).status_code == 401
+    visitor.auth = ("teacher", "chalk")
+    page = visitor.get("/admin").text
+    assert "anna@student.ceu.edu" in page and 'action="/admin/1/delete"' in page
     assert f"https://public.test/hand-in/{FORM}" in page and f"https://public.test/submissions/{LIST}" in page
     # Another website can make the browser post here with the saved password.
     for headers in ({}, {"Sec-Fetch-Site": "cross-site"}):
-        assert admin.post("/admin/1/delete", headers=headers).status_code == 403
+        assert visitor.post("/admin/1/delete", headers=headers).status_code == 403
     ours = {"Sec-Fetch-Site": "same-origin"}
-    assert admin.post("/admin/1/reveal", headers=ours).json() == {"token": TOKEN}
-    r = admin.post("/admin/1/delete", headers=ours, follow_redirects=False)
+    assert visitor.post("/admin/1/reveal", headers=ours).json() == {"token": TOKEN}
+    r = visitor.post("/admin/1/delete", headers=ours, follow_redirects=False)
     assert r.headers["location"] == "/admin?done=deleted"
 
 
-def test_every_admin_route_needs_the_password(app, admin):
+def test_every_admin_route_needs_the_password(app, visitor):
     paths = [r.path for r in app.routes if r.path.startswith("/admin")]
     assert len(paths) == 11
     for route in app.routes:
         if route.path.startswith("/admin"):
             path = route.path.replace("{id:int}", "1").replace("{check:int}", "1")
             method = "POST" if "POST" in route.methods else "GET"
-            assert admin.request(method, path, headers={"Sec-Fetch-Site": "same-origin"}).status_code == 401
+            assert visitor.request(method, path, headers={"Sec-Fetch-Site": "same-origin"}).status_code == 401
 
 
-def test_password_guessing_is_stopped(admin):
+def test_password_guessing_is_stopped(visitor):
     for _ in range(10):
-        assert admin.get("/admin", auth=("teacher", "guess")).status_code == 401
-    assert admin.get("/admin", auth=("teacher", "chalk")).status_code == 429
+        assert visitor.get("/admin", auth=("teacher", "guess")).status_code == 401
+    assert visitor.get("/admin", auth=("teacher", "chalk")).status_code == 429
     other = {"X-Forwarded-For": "10.0.0.9"}
-    assert admin.get("/admin", auth=("teacher", "chalk"), headers=other).status_code == 200
+    assert visitor.get("/admin", auth=("teacher", "chalk"), headers=other).status_code == 200
 
 
 def test_no_password_set_means_no_admin_page(app, monkeypatch):
     monkeypatch.setenv("DE2_ADMIN_PASSWORD", "")
     admin = TestClient(create_app(), base_url="https://admin.test")
     assert admin.get("/admin", auth=("teacher", "")).status_code == 404
-    assert admin.get(f"/de2-admin/{ADMIN}").status_code == 200
