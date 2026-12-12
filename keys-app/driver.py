@@ -95,7 +95,7 @@ class Check:
         self.catalog = plan["catalog"]
         self.real = None
         self.deadline = time.time() + plan["seconds"]
-        self.results = []
+        self.results, self.facts = [], {}
 
     # One cell
 
@@ -212,6 +212,20 @@ class Check:
         space |= {"my_catalog": self.real, "spark": ReadOnlySpark(self.spark)}
         return True
 
+    # Pipelines the student built
+
+    def look(self, lab):
+        """Answer our own questions about the student's tables. None if a table isn't there."""
+        facts = {}
+        for key, query in lab["queries"].items():
+            query = query.replace("{catalog}", f"{lab['real_prefix']}_{self.user}")
+            facts[key] = None
+            if only_reads(query):
+                with contextlib.suppress(Exception):
+                    rows = self.spark.sql(query).limit(100).collect()
+                    facts[key] = [[None if v is None else str(v) for v in row] for row in rows]
+        return facts
+
     # Everything
 
     def drop(self, name):
@@ -239,6 +253,8 @@ class Check:
                 type(self.spark.range(1)).display = self.shown
             for lab in self.plan["labs"]:
                 self.results.append(self.lab(lab))
+            for lab in self.plan["built"]:
+                self.facts[lab["name"]] = self.look(lab)
         except Exception as e:  # noqa: BLE001
             traceback.print_exc()
             problem = short_error(e)
@@ -247,7 +263,7 @@ class Check:
             with contextlib.suppress(Exception):
                 self.drop(self.catalog)
                 dropped.append(self.catalog)
-        return {"labs": self.results, "problem": problem, "dropped": dropped}
+        return {"labs": self.results, "facts": self.facts, "problem": problem, "dropped": dropped}
 
 
 if "dbutils" in globals():

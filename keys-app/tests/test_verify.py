@@ -5,8 +5,10 @@ import json
 import httpx
 import pytest
 
+import built
 import driver
 import github
+import labs
 import notebooks
 import review
 import verify
@@ -93,6 +95,8 @@ class Spark:
             self.catalogs.remove(words[4])
         elif head == "SHOW CATALOGS":
             return Frame(["catalog"], [(c,) for c in self.catalogs])
+        elif "information_schema" in query or ".sdp_lab" in query:
+            raise ValueError("[TABLE_OR_VIEW_NOT_FOUND]")
         elif "current_user()" in query:
             return Frame(["user"], [("Anna@ceu.edu",)])
         elif "current_schema()" in query:
@@ -313,6 +317,7 @@ def test_check_of_plain_notebooks(world, store):
     # The review said "solved", but a placeholder that is still there wins.
     assert report["totals"] | {"good_comments": 0} == {
         "tasks": 3, "solved": 0, "wrong": 0, "not_solved": 3, "need_comment": 3, "good_comments": 0, "failed": 0,
+        "steps": 0, "steps_done": 0,
     }  # fmt: skip
     folder = f"/Users/anna@ceu.edu/.de2-verify/{done['catalog']}"
     assert set(world["files"]) == {f"{folder}/check", f"{folder}/plan.json", f"{folder}/Includes/data/a.csv"}
@@ -387,3 +392,129 @@ def test_github_steps(monkeypatch):
     assert [s["done"] for s in steps] == [True, True, False, False] and not problem
     answers.clear()
     assert "public" in asyncio.run(github.steps("anna/x"))[1]
+
+
+# Labs that are built by clicking
+
+
+def notebook_task(key, path, after=(), outcome=None, **more):
+    depends = [{"task_key": a} | ({"outcome": outcome} if outcome else {}) for a in after]
+    return {
+        "task_key": key,
+        "depends_on": depends,
+        "notebook_task": {"notebook_path": f"/x/{path} - A"} | more,
+    }
+
+
+FIRST = [
+    notebook_task("load", "5.1"),
+    notebook_task("borrowers", "5.2", ["load"]),
+    notebook_task("loans", "5.3", ["load"]),
+]
+QUESTION = {
+    "task_key": "ask",
+    "depends_on": [{"task_key": "loans"}],
+    "condition_task": {"left": "{{tasks.loans.values.risk_flag}}", "op": "EQUAL_TO", "right": "true"},
+}
+BRANCHES = [
+    QUESTION,
+    notebook_task("high", "10.1", ["ask"], "true"),
+    notebook_task("low", "10.2", ["ask"], "false"),
+]
+GOLD = [
+    notebook_task("gold", "15.1", ["high", "borrowers"], base_parameters={"should_fail": "true"}),
+    {
+        "task_key": "start",
+        "depends_on": [{"task_key": "low"}, {"task_key": "borrowers"}],
+        "run_job_task": {"job_id": 9},
+    },
+]
+
+
+def job(number, name, tasks, **run):
+    settings = {"name": name, "tasks": tasks}
+    return {
+        "id": number,
+        "name": name.lower(),
+        "settings": settings,
+        "runs": [{"state": {"result_state": "SUCCESS"}} | run],
+    }
+
+
+def test_jobs_built_by_hand():
+    everything = [
+        job(1, "Lab_05_Bank_Job_x", FIRST[:1]),
+        job(2, "Lab_05_Bank_Job_x2", FIRST),
+        job(3, "Lab_10_Bank_Job_x", FIRST + BRANCHES, trigger="PERIODIC"),
+        job(4, "Lab_15_Bank_Job_x", FIRST + BRANCHES + GOLD, repaired=True),
+        job(9, "Lab_15_Run_Job", [notebook_task("one", "15.2")]),
+    ]
+    for lab in built.JOBS:
+        assert all(s["done"] for s in built.job_steps(lab, everything)), lab
+        assert not any(s["done"] for s in built.job_steps(lab, [])), lab
+    starter = [job(3, "Lab_10_Bank_Job_x", FIRST), job(4, "Lab_15_Bank_Job_x", FIRST + BRANCHES)]
+    assert [s["done"] for s in built.job_steps(built.IF_ELSE, starter)] == [
+        True, False, False, False, True, False, False,
+    ]  # fmt: skip
+    assert [s["done"] for s in built.job_steps(built.MODULAR, starter)] == [True] + [False] * 5
+
+
+def test_pipelines_built_by_hand():
+    kinds = [
+        [built.BRONZE, "STREAMING_TABLE"],
+        [built.SILVER, "STREAMING_TABLE"],
+        [built.COUNTRY, "MATERIALIZED_VIEW"],
+        [built.SALARY, "MATERIALIZED_VIEW"],
+        [built.CURRENT, "STREAMING_TABLE"],
+    ]
+    facts = {
+        "kinds": kinds,
+        "bronze": [["6", "1"]],
+        "silver": [["5", "0"]],
+        "country": [["0"]],
+        "salary": [["0"]],
+    }
+    assert [s["done"] for s in built.table_steps(built.PIPELINE, facts)] == [True] * 5 + [False]
+    assert not any(s["done"] for s in built.table_steps(built.PIPELINE, dict.fromkeys(facts)))
+    plain_tables = facts | {"kinds": [[n, "MANAGED"] for n, _ in kinds]}
+    assert not any(s["done"] for s in built.table_steps(built.PIPELINE, plain_tables))
+    rows = [["3", "100000"], ["4", "53000"], ["2", "55000"]]
+    assert [s["done"] for s in built.table_steps(built.CDC, {"kinds": kinds, "rows": rows})] == [True] * 4 + [
+        False
+    ]
+    assert not any(s["done"] for s in built.table_steps(built.CDC, {}))
+    assert all(driver.only_reads(q) for queries in built.QUERIES.values() for q in queries.values())
+
+
+def test_check_of_labs_built_by_hand(world, store):
+    """Their notebooks would create jobs and pipelines, so they must never run."""
+    makes_a_job = LAB.replace("SELECT * FROM practice", "SELECT 'made a job'")
+    path = built.FILES[built.CDC]
+    course = {
+        "Includes/Setup.python": ORIGINAL["Includes/Setup.python"],
+        f"{built.FIRST_JOB}.python": base64.b64encode(makes_a_job.encode()).decode(),
+        f"{built.CDC}.python": base64.b64encode(makes_a_job.encode()).decode(),
+        path: base64.b64encode(b"-- TO DO\n-- <FILL-IN>").decode(),
+    }
+    store.set_original(1, "Course", course)
+    report = json.loads(check(store, course)["report"])
+    plan = json.loads(next(v for k, v in world["files"].items() if k.endswith("plan.json")))
+    assert plan["labs"] == [] and [b["name"] for b in plan["built"]] == [built.CDC]
+    first, cdc = report["labs"]
+    assert first["steps"] and not first["tasks"] and cdc["tasks"][0]["solution"] == "not solved"
+    solved = course | {path: base64.b64encode(b"-- mine\nAUTO CDC INTO x").decode()}
+    report = json.loads(check(store, solved)["report"])
+    assert report["totals"]["solved"] == 1 and report["totals"]["steps"] == 9
+
+
+def test_week_of_jobs_needs_no_run(world, store):
+    course = {f"{built.FIRST_JOB}.python": base64.b64encode(LAB.encode()).decode()}
+    store.set_original(1, "Course", course)
+    done = check(store, course)
+    assert done["status"] == "done" and done["dropped"] and not world["files"]
+    assert "2.2/jobs/list" in [c for c, _ in world["calls"]]
+
+
+def test_bonus_labs_are_labs():
+    assert all(labs.LAB.match(n) for n in [*built.LABS, "17 Lab (Bonus) - X", "Lab - X"])
+    assert not any(labs.LAB.match(n) for n in ["12 Demo - Lab", "17 Demo - BONUS - X", "Labels"])

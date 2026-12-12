@@ -9,6 +9,7 @@ from pathlib import Path, PurePosixPath
 
 import httpx
 
+import built
 import github
 import labs
 import log
@@ -83,6 +84,18 @@ def _made_by_hand(originals: dict) -> set[str]:
     return made[False] - made[True]
 
 
+def _file(path: str, lab: str, original: dict, student: dict) -> dict | None:
+    """The file a lab wants code in, if it isn't the notebook itself."""
+    if lab not in built.FILES:
+        return None
+    where = str(PurePosixPath(path).parent / built.FILES[lab])
+    return {
+        "name": where.rsplit("/", 1)[-1],
+        "original": text(original.get(where, "")),
+        "student": text(student.get(where, "")),
+    }
+
+
 def prepare(
     original_files: dict[str, str], student_files: dict[str, str]
 ) -> tuple[list[dict], dict[str, str]]:
@@ -123,6 +136,8 @@ def prepare(
         prepared.append(
             {
                 "name": name,
+                "built": name in built.LABS,
+                "file": _file(path, name, plain, student_plain),
                 "folder": str(PurePosixPath(path).parent),
                 "missing": not theirs,
                 "problem": problem,
@@ -260,8 +275,23 @@ async def find_home(host: str, token: str, folder: str) -> str:
 
 def run_plan(prepared: list[dict], catalog: str, leftovers: list[str]) -> dict:
     keys = ("name", "folder", "real_prefix", "own_tables", "cells")
-    runnable = [{k: lab[k] for k in keys} for lab in prepared if not lab["missing"] and not lab["problem"]]
-    return {"catalog": catalog, "leftovers": leftovers, "seconds": RUN_SECONDS, "labs": runnable}
+    runnable = [
+        {k: lab[k] for k in keys}
+        for lab in prepared
+        if not (lab["missing"] or lab["problem"] or lab["built"] or is_git_lab(lab["name"]))
+    ]
+    look_at = [
+        {"name": lab["name"], "real_prefix": lab["real_prefix"], "queries": built.QUERIES[lab["name"]]}
+        for lab in prepared
+        if lab["name"] in built.QUERIES
+    ]
+    return {
+        "catalog": catalog,
+        "leftovers": leftovers,
+        "seconds": RUN_SECONDS,
+        "labs": runnable,
+        "built": look_at,
+    }
 
 
 # The report
@@ -289,8 +319,61 @@ def _for_review(lab: dict, results: dict) -> dict:
     return {"name": lab["name"], "original": original, "tasks": tasks, "run": run}
 
 
+async def _report_built(
+    lab: dict, report: dict, answer: dict, limit: asyncio.Semaphore
+) -> tuple[dict, float]:
+    """A lab whose result is a job or a pipeline, sometimes with code in a file."""
+    name, file = lab["name"], lab["file"]
+    if name in built.JOBS:
+        steps = built.job_steps(name, answer["jobs"])
+    else:
+        steps = built.table_steps(name, answer.get("facts", {}).get(name, {}))
+    report |= {"steps": steps, "problem": "", "built": True}
+    if not file:
+        return report, 0
+    # As in a notebook: untouched, or only comments where the statement should be.
+    code = re.sub(r"--[^\n]*", "", file["student"]).split()
+    blank = code == re.sub(r"--[^\n]*", "", file["original"]).split()
+    seen = "\n".join(f"{'yes' if s['done'] else 'no'}: {s['text']}" for s in steps)
+    verdict, cost = {}, 0.0
+    if file["student"]:
+        result = {
+            "cell": 1,
+            "status": "ran as the student's own pipeline, if the answers are yes",
+            "error": "",
+            "output": seen,
+        }
+        try:
+            async with limit:
+                found, cost = await review.review(
+                    {
+                        "name": name,
+                        "original": [{"cell": 1, "text": file["original"]}],
+                        "tasks": [{"cell": 1, "code": file["student"]}],
+                        "run": [result],
+                    }
+                )
+            verdict = next((c for c in found["cells"] if c["cell"] == 1), {})
+            report |= {"reviewed": True, "later": found["later"], "tampering": found["tampering"]}
+        except review.ReviewError:
+            pass
+    report["tasks"] = [
+        {
+            "cell": 1,
+            "file": file["name"],
+            "task": verdict.get("task", ""),
+            "solution": "not solved" if blank else verdict.get("solution", "not reviewed"),
+            "comment": verdict.get("comment", "not reviewed"),
+            "why": verdict.get("why", ""),
+            "run": "not run",
+            "error": "",
+        }
+    ]
+    return report, cost
+
+
 async def _report_lab(
-    lab: dict, ran: dict | None, limit: asyncio.Semaphore, repo: str | None
+    lab: dict, ran: dict | None, limit: asyncio.Semaphore, repo: str | None, answer: dict
 ) -> tuple[dict, float]:
     results = {int(j): r for j, r in ran["cells"].items()} if ran else {}
     report = {
@@ -304,6 +387,8 @@ async def _report_lab(
         "others": [],
         "steps": [],
     }
+    if lab["built"]:
+        return await _report_built(lab, report, answer, limit)
     if is_git_lab(lab["name"]):
         if not repo:
             return report | {
@@ -359,7 +444,10 @@ async def _report_lab(
 
 def totals(reports: list[dict]) -> dict:
     tasks = [t for lab in reports for t in lab["tasks"]]
+    steps = [s for lab in reports for s in lab["steps"]]
     return {
+        "steps": len(steps),
+        "steps_done": sum(s["done"] for s in steps),
         "tasks": len(tasks),
         "solved": sum(t["solution"] == "solved" for t in tasks),
         "wrong": sum(t["solution"] == "wrong" for t in tasks),
@@ -373,11 +461,17 @@ def totals(reports: list[dict]) -> dict:
 async def report(prepared: list[dict], answer: dict, repo: str | None = None) -> tuple[dict, float]:
     ran = {lab["name"]: lab for lab in answer["labs"]}
     limit = asyncio.Semaphore(4)
-    done = await asyncio.gather(*(_report_lab(lab, ran.get(lab["name"]), limit, repo) for lab in prepared))
+    done = await asyncio.gather(
+        *(_report_lab(lab, ran.get(lab["name"]), limit, repo, answer) for lab in prepared)
+    )
     reports = [r for r, _ in done]
-    if any(lab["tasks"] and not lab["missing"] for lab in prepared) and not any(
-        r["reviewed"] for r in reports
-    ):
+    to_review = [
+        lab
+        for lab in prepared
+        if (lab["file"] and lab["file"]["student"])
+        or (lab["tasks"] and not lab["missing"] and not lab["built"])
+    ]
+    if to_review and not any(r["reviewed"] for r in reports):
         raise CheckError("Your labs ran, but the review isn't available right now. Try again later.")
     return {"labs": reports, "problem": answer["problem"], "totals": totals(reports)}, sum(c for _, c in done)
 
@@ -392,17 +486,23 @@ async def check(store, entry: dict, check_id: int) -> None:
         prepared, plain = prepare(original, handed_in)
         workspace = Workspace(entry["host"], store.decrypt(entry))
         run_id = row["run_id"]
-        if not run_id:
+        left = [c for c in store.checks(entry["id"]) if not c["dropped"] and c["status"] != "running"]
+        plan = run_plan(prepared, row["catalog"], [c["catalog"] for c in left])
+        to_run = bool(plan["labs"] or plan["built"])
+        if to_run and not run_id:
             store.update_check(check_id, stage="Starting your notebooks")
-            left = [c for c in store.checks(entry["id"]) if not c["dropped"] and c["status"] != "running"]
-            plan = run_plan(prepared, row["catalog"], [c["catalog"] for c in left])
             home = await find_home(
                 entry["host"], store.decrypt(entry), store.originals()[row["week"]]["folder"]
             )
             run_id, folder = await workspace.start(home, row["catalog"], plan, plain)
             store.update_check(check_id, run_id=run_id, folder=folder, stage="Running your notebooks")
             log.event("check_started", check=check_id, week=row["week"], run=run_id, labs=len(plan["labs"]))
-        answer = await workspace.finish(run_id)
+        answer = {"labs": [], "problem": "", "dropped": [row["catalog"]]}
+        if to_run:
+            answer = await workspace.finish(run_id)
+        if any(lab["name"] in built.JOBS for lab in prepared):
+            store.update_check(check_id, stage="Looking at your jobs")
+            answer["jobs"] = await built.jobs(workspace.call)
         log.event(
             "check_ran",
             check=check_id,

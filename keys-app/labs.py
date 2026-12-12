@@ -16,12 +16,12 @@ VIENNA = ZoneInfo("Europe/Vienna")
 DEFAULTS = {
     1: ("Get Started with Data Engineering on Databricks", "2027-01-17T23:59"),
     2: ("Data Ingestion with LakeFlow Connect", "2027-01-24T23:59"),
-    3: ("", "2027-01-31T23:59"),
-    4: ("", "2027-02-07T23:59"),
+    3: ("Deploy Workloads with Lakeflow Jobs", "2027-01-31T23:59"),
+    4: ("Build Data Pipelines with Apache Spark Declarative Pipelines", "2027-02-07T23:59"),
     5: ("DevOps Essentials for Data Engineering", "2027-02-14T23:59"),
 }
 CONTEXT = ".learn-v2/context.json"
-LAB = re.compile(r"(\d+\s+)?Lab\b")
+LAB = re.compile(r"(\d+\s+)?((?i:bonus)\s+)?(Lab|LAB)\b")
 MAX_FILES, MAX_BYTES = 400, 20_000_000
 
 

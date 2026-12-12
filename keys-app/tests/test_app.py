@@ -323,6 +323,7 @@ def set_deadline(app, deadline, week=1):
 def test_hand_in_labs(app, public, admin, workspace):
     path = edit_path(hand_in(public))
     set_deadline(app, "2099-01-01T23:59")
+    app.state.store.set_course(3, "", "2099-01-01T23:59")
     page = public.get(path).text
     assert "Week 1" in page and "Week 2" in page and "Week 3" not in page  # week 3 has no course yet
     page = public.post(f"{path}/hand-in/1").text
@@ -351,6 +352,7 @@ def test_hand_in_labs(app, public, admin, workspace):
 def test_after_the_deadline_only_the_first_hand_in(app, public, workspace):
     path = edit_path(hand_in(public))
     set_deadline(app, "2020-01-01T23:59")
+    app.state.store.set_course(3, "", "2099-01-01T23:59")
     assert ", late" in public.post(f"{path}/hand-in/1").text
     r = public.post(f"{path}/hand-in/1")
     assert r.status_code == 422 and "deadline has passed" in r.text and "Hand in again" not in r.text

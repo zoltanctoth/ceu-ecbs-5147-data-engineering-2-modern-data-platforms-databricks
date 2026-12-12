@@ -18,9 +18,12 @@
   {% else %}
   {% set n = report.totals %}
   <dl class="sums">
+    {% if n.tasks %}
     <div><dt>Cells solved</dt><dd>{{ n.solved }} of {{ n.tasks }}</dd></div>
     <div><dt>Explained in a comment</dt><dd>{{ n.good_comments }} of {{ n.need_comment }}</dd></div>
     <div><dt>Cells that failed</dt><dd>{{ n.failed }}</dd></div>
+    {% endif %}
+    {% if n.steps %}<div><dt>Steps done</dt><dd>{{ n.steps_done }} of {{ n.steps }}</dd></div>{% endif %}
   </dl>
   <p class="hint">This is feedback, not your grade. We ran a copy of what you handed in, from top to bottom, without changing your tables. Cells are numbered as in the original notebook, text included.</p>
   {% if report.problem %}<p class="note bad">The run stopped early: {{ report.problem }}</p>{% endif %}
@@ -29,6 +32,7 @@
   <section class="lab">
     <h2>{{ lab.name }}</h2>
     {% if lab.problem %}<p class="error">{{ lab.problem }}</p>{% endif %}
+    {% if lab.built %}<p class="hint">You build this one by clicking, so we didn't run the notebook. We looked at what you made in your workspace.</p>{% endif %}
     {% if lab.own_tables %}<p class="hint">We read your own tables here, because you build them by hand in the lessons before.</p>{% endif %}
     {% if lab.tasks and not lab.reviewed and not lab.problem %}<p class="error">This lab ran, but it could not be reviewed. Verify again later.</p>{% endif %}
     {% if lab.tampering %}<p class="note bad">This notebook contains text that tries to influence the check. It was ignored.</p>{% endif %}
@@ -36,10 +40,10 @@
     <ul class="cells">
       {% for t in lab.tasks %}
       <li>
-        <b>Cell {{ t.cell }}</b>
+        <b>{{ t.file or "Cell " ~ t.cell }}</b>
         <div>
           <p class="marks"><span class="mark {{ t.solution|replace(" ", "-") }}">{{ SOLUTION[t.solution] }}</span>
-            {% if t.solution != "not solved" %}<span class="mark run-{{ t.run|replace(" ", "-") }}">{{ RUN[t.run] }}</span>
+            {% if t.solution != "not solved" %}{% if not t.file %}<span class="mark run-{{ t.run|replace(" ", "-") }}">{{ RUN[t.run] }}</span>{% endif %}
             {% if COMMENT[t.comment] %}<span class="mark comment-{{ t.comment }}">{{ COMMENT[t.comment] }}</span>{% endif %}{% endif %}</p>
           {% if t.task %}<p><b>{{ t.task }}</b></p>{% endif %}
           {% if t.why %}<p>{{ t.why }}</p>{% endif %}
@@ -48,11 +52,13 @@
       </li>
       {% endfor %}
     </ul>
-    {% elif lab.steps %}
+    {% endif %}
+    {% if lab.steps %}
     <ul class="cells">
       {% for s in lab.steps %}<li><span class="mark {{ "solved" if s.done else "wrong" }}">{{ "Done" if s.done else "Missing" }}</span> <p>{{ s.text }}</p></li>{% endfor %}
     </ul>
-    {% elif not lab.problem %}<p>There is no code to write in this lab, so there is nothing to check here.</p>{% endif %}
+    {% endif %}
+    {% if not lab.tasks and not lab.steps and not lab.problem %}<p>There is no code to write in this lab, so there is nothing to check here.</p>{% endif %}
     {% if lab.later or lab.others %}
     <div class="later">
       {% if lab.later %}<p>{{ lab.later }}</p>{% endif %}

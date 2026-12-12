@@ -39,6 +39,8 @@ What keeps the student's tables safe:
 - Labs that use tables from a lesson's hand-made job or pipeline read the student's own catalog. There only reading statements run.
 - A lab whose setup we don't recognize is not run at all.
 
+The labs of weeks 3 and 4 are built by clicking, so `built.py` checks their results instead: the jobs and their runs over the API, and the tables of the pipelines with reading queries. Their notebooks never run, because they would create jobs and pipelines. If a course changes the names of its jobs, tables or labs, change them there too.
+
 The Git lab has no code. Students save a link to their public repository, and `github.py` looks for the README, the pull request and the merge.
 
 Verify stays hidden until `DE2_ANTHROPIC_API_KEY` and `DE2_REVIEW_MODEL` are set and plain notebooks are saved.
