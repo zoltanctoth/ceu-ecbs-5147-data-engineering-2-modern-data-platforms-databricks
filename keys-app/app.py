@@ -151,7 +151,7 @@ def create_app() -> Starlette:
             return page(request, "form.html", values={}, errors={})
         data = await _form(request)
         taken = {
-            "email": "A key is already handed in for this email. Open your private edit link to change it, or ask Zoltan for a new link."
+            "email": "A key is already handed in for this email. Open your private personal link to change it, or ask Zoltan for a new link."
         }
         if store.email_exists(data.get("email", "").lower()):
             errors = taken
@@ -160,7 +160,7 @@ def create_app() -> Starlette:
         if not errors:
             try:
                 edit_token = store.add(**clean)
-                return RedirectResponse(f"/edit/{edit_token}?saved=new", 303)
+                return RedirectResponse(f"/me/{edit_token}?saved=new", 303)
             except EmailTaken:
                 errors = taken
         return page(request, "form.html", 422, values=data, errors=errors)
@@ -170,14 +170,14 @@ def create_app() -> Starlette:
         entry = store.by_edit_token(edit_token)
         if not entry:
             raise HTTPException(404)
-        link, values, errors = f"{public_url}/edit/{edit_token}", entry, {}
+        link, values, errors = f"{public_url}/me/{edit_token}", entry, {}
         if request.method == "POST":
             data = await _form(request)
             data["email"] = entry["email"]  # only the admin can change the email
             clean, errors = await _validate(data, store.decrypt(entry))
             if not errors:
                 store.update(entry["id"], **clean)
-                return RedirectResponse(f"/edit/{edit_token}?saved=changes", 303)
+                return RedirectResponse(f"/me/{edit_token}?saved=changes", 303)
             values = entry | {"host": data.get("host", "")}
         return page(
             request,
@@ -239,7 +239,7 @@ def create_app() -> Starlette:
     async def admin_new_link(request: Request):
         require_admin(request)
         entry = require_entry(request)
-        link = f"{public_url}/edit/{store.reset_edit_token(entry['id'])}"
+        link = f"{public_url}/me/{store.reset_edit_token(entry['id'])}"
         return admin_page(request, new_link=link, new_link_for=entry["email"])
 
     async def admin_delete(request: Request):
@@ -298,7 +298,7 @@ def create_app() -> Starlette:
             "message.html",
             404,
             title="This link doesn't work",
-            text="Check that you copied all of it. If you lost your edit link, ask Zoltan for a new one.",
+            text="Check that you copied all of it. If you lost your personal link, ask Zoltan for a new one.",
         )
 
     admin_path = "/de2-admin/{secret}"
@@ -311,8 +311,8 @@ def create_app() -> Starlette:
             Mount("/static", StaticFiles(directory=HERE / "static")),
             Mount("/de2-admin/static", StaticFiles(directory=HERE / "static")),
             Route("/hand-in/{secret}", submit, methods=["GET", "POST"]),
-            Route("/edit/{secret}", edit, methods=["GET", "POST"]),
-            Route("/edit/{secret}/delete", edit_delete, methods=["POST"]),
+            Route("/me/{secret}", edit, methods=["GET", "POST"]),
+            Route("/me/{secret}/delete", edit_delete, methods=["POST"]),
             Route("/submissions/{secret}", submissions),
             Route(admin_path, admin),
             Route(admin_path + "/recheck", admin_recheck, methods=["POST"]),

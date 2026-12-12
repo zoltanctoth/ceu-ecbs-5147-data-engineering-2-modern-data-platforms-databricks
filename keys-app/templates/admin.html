@@ -16,7 +16,7 @@
   {% if problem %}<p class="note bad" role="alert">{{ problem }}</p>{% endif %}
   {% if new_link %}
   <div class="keep" role="status">
-    <label for="link"><b>New edit link for {{ new_link_for }}.</b> The old link no longer works. This one is shown only now.</label>
+    <label for="link"><b>New personal link for {{ new_link_for }}.</b> The old link no longer works. This one is shown only now.</label>
     <div class="copy"><input id="link" readonly value="{{ new_link }}"><button type="button" data-copy="link">Copy link</button></div>
   </div>
   {% endif %}
@@ -47,7 +47,7 @@
             <button class="primary">Save changes</button>
           </form>
           <div class="tools">
-            <form method="post" action="{{ base }}/{{ e.id }}/new-link" data-confirm="Make a new edit link for {{ e.email }}? The old one stops working."><button>Make new edit link</button></form>
+            <form method="post" action="{{ base }}/{{ e.id }}/new-link" data-confirm="Make a new personal link for {{ e.email }}? The old one stops working."><button>Make new personal link</button></form>
             <form method="post" action="{{ base }}/{{ e.id }}/delete" data-confirm="Delete the key of {{ e.email }}?" class="danger"><button>Delete key</button></form>
           </div>
         </div>

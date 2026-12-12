@@ -60,7 +60,7 @@ def edit_path(response):
 
 
 def test_wrong_secrets_are_404(public, admin):
-    for path in ("/hand-in/x", "/submissions/x", "/edit/x", f"/submissions/{FORM}", f"/hand-in/{LIST}"):
+    for path in ("/hand-in/x", "/submissions/x", "/me/x", f"/submissions/{FORM}", f"/hand-in/{LIST}"):
         assert public.get(path).status_code == 404
     assert admin.get("/de2-admin/x").status_code == 404
     assert admin.get(f"/de2-admin/{LIST}").status_code == 404
@@ -128,7 +128,7 @@ def test_admin_actions(app, public, admin, status):
     assert f"host  = https://{HOST}\ntoken = {TOKEN}" in admin.post(f"{base}/export").text
 
     r = admin.post(f"{base}/1/new-link")
-    new_path = re.search(r"https://public\.test(/edit/[\w-]+)", r.text)[1]
+    new_path = re.search(r"https://public\.test(/me/[\w-]+)", r.text)[1]
     assert public.get(old_path).status_code == 404 and public.get(new_path).status_code == 200
 
     admin.post(f"{base}/1", data={"email": "anna2@ceu.edu", "host": HOST, "token": TOKEN2})

@@ -21,7 +21,7 @@
 
   {% if saved == "new" %}
   <div class="keep">
-    <label for="link"><b>Save your personal link now.</b> This is the last time you see it here. You need it to change your token or workspace address later.</label>
+    <label for="link"><b>Save your personal link now.</b> This is the last time you see it here. You will use it for the whole course, and to change your token or workspace address.</label>
     <div class="copy"><input id="link" readonly value="{{ link }}"><button type="button" data-copy="link">Copy link</button></div>
   </div>
   {% else %}
@@ -33,7 +33,7 @@
     <button class="primary">Save changes</button>
   </form>
 
-  <form method="post" action="/edit/{{ link.rsplit('/', 1)[1] }}/delete" class="danger" data-confirm="Delete your key from this app?">
+  <form method="post" action="/me/{{ link.rsplit('/', 1)[1] }}/delete" class="danger" data-confirm="Delete your key from this app?">
     <button>Delete my key</button>
   </form>
   {% endif %}

@@ -5,12 +5,12 @@ A Starlette app with a SQLite database. Students hand in a Databricks token, and
 | Page | Path | Shows tokens |
 | --- | --- | --- |
 | Hand-in form | `/hand-in/<form secret>` | No |
-| A student's own entry | `/edit/<personal link>` | No |
+| A student's own entry | `/me/<personal link>` | No |
 | Submissions | `/submissions/<list secret>` | No |
 | Admin | `/de2-admin/<admin secret>` | On request |
 
 - Tokens are encrypted with `DE2_ENCRYPTION_KEY` before they are stored. Losing that key means losing the tokens.
-- Each student gets a personal edit link after handing in. Only its hash is stored, so a lost link is replaced from the admin page, not recovered.
+- Each student gets a personal personal link after handing in. Only its hash is stored, so a lost link is replaced from the admin page, not recovered.
 - A token is checked with one read-only call to the workspace. Only Databricks workspace addresses are contacted.
 - The admin page answers only on `DE2_ADMIN_HOST`.
 - The secrets are part of the URLs, so keep access logs off.
