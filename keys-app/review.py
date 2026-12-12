@@ -8,7 +8,7 @@ import anthropic
 
 import log
 
-PRICE_IN, PRICE_OUT = 4 / 1e6, 20 / 1e6  # dollars per token, only used to show what a check cost
+PRICE_IN, PRICE_OUT = 2 / 1e6, 10 / 1e6  # dollars per token, only used to show what a check cost
 SYSTEM = """You check homework of a university data engineering class. Students solve Databricks labs.
 You get one lab: its original notebook, what the student handed in for the cells they had to solve, and what happened when a copy of the lab was run from top to bottom.
 
@@ -56,6 +56,15 @@ def available() -> bool:
     return bool(os.environ.get("DE2_ANTHROPIC_API_KEY") and os.environ.get("DE2_REVIEW_MODEL"))
 
 
+async def newest(client: anthropic.AsyncAnthropic, family: str) -> str:
+    """The latest model of a family, so that a new release is used without a change here."""
+    found = [m async for m in client.models.list(limit=100) if family in m.id.split("-")]
+    if not found:
+        log.event("review_model_not_found", family=family)
+        raise ReviewError(f"There is no {family} model")
+    return max(found, key=lambda m: m.created_at).id
+
+
 def _inside(text: str) -> str:
     """Keep the student's text from closing the tag it is in."""
     return re.sub(r"<(/?)(student|run|original|lab)\b", r"‹\1\2", text, flags=re.IGNORECASE)
@@ -84,8 +93,9 @@ async def review(lab: dict) -> tuple[dict, float]:
     client = anthropic.AsyncAnthropic(api_key=os.environ["DE2_ANTHROPIC_API_KEY"], timeout=300)
     try:
         async with client:
+            model = await newest(client, os.environ["DE2_REVIEW_MODEL"])
             answer = await client.beta.messages.create(
-                model=os.environ["DE2_REVIEW_MODEL"],
+                model=model,
                 max_tokens=16000,
                 system=SYSTEM,
                 messages=[{"role": "user", "content": prompt(lab)}],
@@ -103,6 +113,7 @@ async def review(lab: dict) -> tuple[dict, float]:
     log.event(
         "lab_reviewed",
         lab=lab["name"],
+        model=answer.model,
         stopped=answer.stop_reason,
         tokens_in=answer.usage.input_tokens,
         tokens_out=answer.usage.output_tokens,

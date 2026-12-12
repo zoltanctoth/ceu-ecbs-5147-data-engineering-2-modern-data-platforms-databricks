@@ -43,6 +43,8 @@ The labs of weeks 3 and 4 are built by clicking, so `built.py` checks their resu
 
 The Git lab has no code. Students save a link to their public repository, and `github.py` looks for the README, the pull request and the merge.
 
+`DE2_REVIEW_MODEL` is a family such as `sonnet`. Every review asks the API for the newest model of that family, so a new release is used without a deploy.
+
 Verify stays hidden until `DE2_ANTHROPIC_API_KEY` and `DE2_REVIEW_MODEL` are set and plain notebooks are saved.
 
 ## Run it locally
