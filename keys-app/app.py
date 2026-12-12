@@ -17,6 +17,7 @@ from starlette.staticfiles import StaticFiles
 from starlette.templating import Jinja2Templates
 
 import databricks
+import log
 from store import EmailTaken, Store
 
 HERE = Path(__file__).parent
@@ -97,6 +98,14 @@ async def _validate(data: dict[str, str], current_token: str | None = None) -> t
     if not TOKEN.fullmatch(token):
         errors["token"] = "Paste the whole token. It usually starts with dapi and has no spaces."
     status = None
+    log.event(
+        "form_received",
+        # Students paste tokens into the wrong field, so log odd values by shape only.
+        email=email if EMAIL.fullmatch(email) else log.shape(data.get("email", "")),
+        workspace=host or log.shape(data.get("host", "")),
+        token=log.shape(data["token"]) if data.get("token") else "left empty",
+        invalid=sorted(errors),
+    )
     if not errors:
         status = await databricks.check_token(host, token)
         if status == databricks.NO_WORKSPACE:
@@ -107,6 +116,7 @@ async def _validate(data: dict[str, str], current_token: str | None = None) -> t
             errors["token"] = (
                 "Databricks rejected this token for this workspace. Create a new one and paste it here."
             )
+    log.event("form_checked", accepted=not errors, key_status=status, errors=errors)
     return {"email": email, "host": host, "token": token, "status": status}, errors
 
 
@@ -119,21 +129,37 @@ def create_app() -> Starlette:
     public_url = os.environ["DE2_PUBLIC_URL"].rstrip("/")
     admin_host = os.environ["DE2_ADMIN_HOST"]
     admin_base = f"/de2-admin/{admin_secret}"
-    store = Store(Path(os.environ.get("DE2_DATA_DIR", "data")) / "keys.db", os.environ["DE2_ENCRYPTION_KEY"])
+    data_dir = Path(os.environ.get("DE2_DATA_DIR", "data"))
+    encryption_key = os.environ["DE2_ENCRYPTION_KEY"]
+    log.setup(data_dir, [form_secret, list_secret, admin_secret, encryption_key])
+    store = Store(data_dir / "keys.db", encryption_key)
+    log.event("started", entries=len(store.all()), public_url=public_url, admin_host=admin_host)
 
     def require(request: Request, expected: str) -> None:
         if not secrets.compare_digest(request.path_params["secret"].encode(), expected.encode()):
+            log.event("wrong_secret_link", expected_length=len(expected))
             raise HTTPException(404)
 
     def require_admin(request: Request) -> None:
         require(request, admin_secret)
         if request.url.hostname != admin_host:
+            log.event("admin_on_wrong_host")
             raise HTTPException(404)
 
     def require_entry(request: Request) -> dict:
         entry = store.get(request.path_params["id"])
         if not entry:
+            log.event("entry_not_found", entry=request.path_params["id"])
             raise HTTPException(404)
+        log.bind(entry=entry["id"], student=entry["email"])
+        return entry
+
+    def require_student(request: Request) -> dict:
+        entry = store.by_edit_token(request.path_params["secret"])
+        if not entry:
+            log.event("unknown_personal_link")
+            raise HTTPException(404)
+        log.bind(entry=entry["id"], student=entry["email"])
         return entry
 
     def page(request: Request, name: str, status_code: int = 200, **context):
@@ -142,6 +168,10 @@ def create_app() -> Starlette:
         return templates.TemplateResponse(
             request, name, context | {"static": static}, status_code=status_code
         )
+
+    def log_change(who: str, before: dict, after: dict, new_token: bool) -> None:
+        changed = {k: [before[k], after[k]] for k in ("email", "host", "status") if before[k] != after[k]}
+        log.event("key_changed", by=who, changed=changed, new_token=new_token)
 
     # Students
 
@@ -155,21 +185,24 @@ def create_app() -> Starlette:
         }
         if store.email_exists(data.get("email", "").lower()):
             errors = taken
+            log.event("email_already_used", email=data["email"].lower())
         else:
             clean, errors = await _validate(data)
         if not errors:
             try:
                 edit_token = store.add(**clean)
+                log.event(
+                    "key_added", student=clean["email"], workspace=clean["host"], key_status=clean["status"]
+                )
                 return RedirectResponse(f"/me/{edit_token}?saved=new", 303)
             except EmailTaken:
                 errors = taken
+                log.event("email_already_used", email=clean["email"])
         return page(request, "form.html", 422, values=data, errors=errors)
 
     async def edit(request: Request):
         edit_token = request.path_params["secret"]
-        entry = store.by_edit_token(edit_token)
-        if not entry:
-            raise HTTPException(404)
+        entry = require_student(request)
         link, values, errors = f"{public_url}/me/{edit_token}", entry, {}
         if request.method == "POST":
             data = await _form(request)
@@ -177,6 +210,7 @@ def create_app() -> Starlette:
             clean, errors = await _validate(data, store.decrypt(entry))
             if not errors:
                 store.update(entry["id"], **clean)
+                log_change("student", entry, clean, bool(data.get("token")))
                 return RedirectResponse(f"/me/{edit_token}?saved=changes", 303)
             values = entry | {"host": data.get("host", "")}
         return page(
@@ -191,10 +225,9 @@ def create_app() -> Starlette:
         )
 
     async def edit_delete(request: Request):
-        entry = store.by_edit_token(request.path_params["secret"])
-        if not entry:
-            raise HTTPException(404)
+        entry = require_student(request)
         store.delete(entry["id"])
+        log.event("key_deleted", by="student")
         return page(
             request,
             "message.html",
@@ -221,12 +254,15 @@ def create_app() -> Starlette:
     async def admin_update(request: Request):
         require_admin(request)
         entry = require_entry(request)
-        clean, errors = await _validate(await _form(request), store.decrypt(entry))
+        data = await _form(request)
+        clean, errors = await _validate(data, store.decrypt(entry))
         if not errors:
             try:
                 store.update(entry["id"], **clean)
+                log_change("admin", entry, clean, bool(data.get("token")))
                 return RedirectResponse(f"{admin_base}?done=saved", 303)
             except EmailTaken:
+                log.event("email_already_used", email=clean["email"])
                 errors = {"email": "Another entry already uses this email."}
         return admin_page(
             request, 422, problem=f"{entry['email']} was not changed. " + " ".join(errors.values())
@@ -234,24 +270,30 @@ def create_app() -> Starlette:
 
     async def admin_reveal(request: Request):
         require_admin(request)
-        return JSONResponse({"token": store.decrypt(require_entry(request))})
+        token = store.decrypt(require_entry(request))
+        log.event("token_shown")
+        return JSONResponse({"token": token})
 
     async def admin_new_link(request: Request):
         require_admin(request)
         entry = require_entry(request)
         link = f"{public_url}/me/{store.reset_edit_token(entry['id'])}"
+        log.event("personal_link_replaced")
         return admin_page(request, new_link=link, new_link_for=entry["email"])
 
     async def admin_delete(request: Request):
         require_admin(request)
         store.delete(require_entry(request)["id"])
+        log.event("key_deleted", by="admin")
         return RedirectResponse(f"{admin_base}?done=deleted", 303)
 
     async def admin_delete_all(request: Request):
         require_admin(request)
         if (await _form(request)).get("confirm", "").lower() != "delete all":
             return admin_page(request, 422, problem="Nothing was deleted. Type “delete all” to confirm.")
+        count = len(store.all())
         store.delete_all()
+        log.event("all_keys_deleted", count=count)
         return RedirectResponse(f"{admin_base}?done=deleted-all", 303)
 
     async def admin_recheck(request: Request):
@@ -260,13 +302,16 @@ def create_app() -> Starlette:
 
         async def recheck(entry):
             async with limit:
-                store.set_status(entry, await databricks.check_token(entry["host"], store.decrypt(entry)))
+                status = await databricks.check_token(entry["host"], store.decrypt(entry))
+                store.set_status(entry, status)
+                log.event("key_rechecked", student=entry["email"], before=entry["status"], after=status)
 
         await asyncio.gather(*(recheck(e) for e in store.all()))
         return RedirectResponse(f"{admin_base}?done=checked", 303)
 
     async def admin_export(request: Request):
         require_admin(request)
+        log.event("tokens_exported", count=len(store.all()))
         text = "\n".join(
             f"[{e['email']}]\nhost  = https://{e['host']}\ntoken = {store.decrypt(e)}\n" for e in store.all()
         )
@@ -275,6 +320,18 @@ def create_app() -> Starlette:
         )
 
     # Everything else
+
+    async def client_log(request: Request):
+        """What happened in the browser: copy clicks and script errors."""
+        data = await _form(request)
+        if data.get("what") in {"copied", "copy_failed", "script_error"}:
+            log.event(
+                "browser",
+                what=data["what"],
+                page=data.get("page", "")[:40],
+                detail=data.get("detail", "")[:300],
+            )
+        return PlainTextResponse("", 204)
 
     async def health(request: Request):
         return PlainTextResponse("ok")
@@ -310,6 +367,8 @@ def create_app() -> Starlette:
             Route("/robots.txt", robots),
             Mount("/static", StaticFiles(directory=HERE / "static")),
             Mount("/de2-admin/static", StaticFiles(directory=HERE / "static")),
+            Route("/client-log", client_log, methods=["POST"]),
+            Route("/de2-admin/client-log", client_log, methods=["POST"]),
             Route("/hand-in/{secret}", submit, methods=["GET", "POST"]),
             Route("/me/{secret}", edit, methods=["GET", "POST"]),
             Route("/me/{secret}/delete", edit_delete, methods=["POST"]),
@@ -326,5 +385,6 @@ def create_app() -> Starlette:
         exception_handlers={HTTPException: http_error},
     )
     app.add_middleware(SecurityHeaders)
+    app.add_middleware(log.RequestLog)
     app.state.store = store
     return app

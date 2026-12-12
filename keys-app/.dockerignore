@@ -1,6 +1,7 @@
 *
 !app.py
 !databricks.py
+!log.py
 !store.py
 !pyproject.toml
 !uv.lock

@@ -1,3 +1,4 @@
+import json
 import re
 
 import pytest
@@ -87,9 +88,48 @@ def test_hand_in_then_list(app, public):
     assert "anna<wbr>@student.ceu.edu" in listing and "Works" in listing and TOKEN not in listing
 
 
+def read_log(tmp_path):
+    return (tmp_path / "logs" / "app.log").read_text()
+
+
+def test_log_tells_the_story_without_secrets(app, public, admin, status, tmp_path):
+    path = edit_path(hand_in(public))
+    public.get(path)
+    public.post(path, data={"host": HOST, "token": TOKEN2})
+    public.post(path, data={"host": TOKEN, "token": "x" + TOKEN2})
+    hand_in(public, email=TOKEN, host=f"https://{TOKEN}.example.com")
+    hand_in(public)
+    public.get(f"{path}x")
+    public.get(f"/hand-ins/{FORM}")
+    public.post("/client-log", data={"what": "script_error", "detail": f"at {path} {TOKEN}"})
+    base = f"/de2-admin/{ADMIN}"
+    for action in ("1/reveal", "1/new-link", "recheck", "export", "1/delete"):
+        admin.post(f"{base}/{action}")
+    text = read_log(tmp_path)
+    for secret in (TOKEN, TOKEN2, FORM, LIST, ADMIN, path.split("/")[-1]):
+        assert secret not in text
+    events = [json.loads(line) for line in text.splitlines()]
+    assert {e["event"] for e in events} >= {
+        "started", "request", "form_received", "form_checked", "key_added", "key_changed", "key_deleted",
+        "email_already_used", "unknown_personal_link", "token_shown", "personal_link_replaced",
+        "key_rechecked", "tokens_exported", "browser",
+    }  # fmt: skip
+    changed = next(e for e in events if e["event"] == "key_changed")
+    assert changed["student"] == "anna@student.ceu.edu" and changed["new_token"] is True
+    assert any(e["event"] == "request" and e["request"] == changed["request"] for e in events)
+
+
+def test_crash_is_logged(app, tmp_path, monkeypatch):
+    monkeypatch.setattr(app.state.store, "all", lambda: 1 / 0)
+    client = TestClient(app, base_url="https://public.test", raise_server_exceptions=False)
+    assert client.get(f"/submissions/{LIST}").status_code == 500
+    text = read_log(tmp_path)
+    assert '"event": "crash"' in text and "ZeroDivisionError" in text and LIST not in text
+
+
 def test_nothing_readable_on_disk(app, public, tmp_path):
     edit_token = edit_path(hand_in(public)).split("/")[-1]
-    raw = b"".join(p.read_bytes() for p in tmp_path.iterdir())
+    raw = b"".join(p.read_bytes() for p in tmp_path.rglob("*") if p.is_file())
     assert TOKEN.encode() not in raw and edit_token.encode() not in raw
 
 

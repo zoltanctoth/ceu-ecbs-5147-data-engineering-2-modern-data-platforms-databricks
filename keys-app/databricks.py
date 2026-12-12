@@ -1,9 +1,12 @@
 """Workspace address parsing and the read-only check that a token works."""
 
 import re
+import time
 from urllib.parse import urlsplit
 
 import httpx
+
+import log
 
 # Only real workspace addresses, so the form can't make the server call anything else.
 WORKSPACE = re.compile(
@@ -32,19 +35,29 @@ def parse_host(value: str) -> str | None:
 
 
 async def check_token(host: str, token: str) -> str:
+    started = time.perf_counter()
+    status, details = await _check_token(host, token)
+    ms = round((time.perf_counter() - started) * 1000)
+    log.event("databricks_check", workspace=host, result=status, ms=ms, **details)
+    return status
+
+
+async def _check_token(host: str, token: str) -> tuple[str, dict]:
     try:
         async with httpx.AsyncClient(timeout=10, follow_redirects=False) as client:
             r = await client.get(
                 f"https://{host}/api/2.0/preview/scim/v2/Me", headers={"Authorization": f"Bearer {token}"}
             )
-    except httpx.ConnectError:
-        return NO_WORKSPACE
-    except httpx.HTTPError:
-        return UNCHECKED
+    except httpx.ConnectError as e:
+        return NO_WORKSPACE, {"error": repr(e)}
+    except httpx.HTTPError as e:
+        return UNCHECKED, {"error": repr(e)}
     if r.status_code == 200:
-        return WORKING
+        return WORKING, {"http_status": 200}
+    # Only for failures: a success would put the student's profile in the log.
+    details = {"http_status": r.status_code, "answer": r.text[:500].replace(token, "[token]")}
     if r.status_code == 401 or (r.status_code == 403 and "invalid access token" in r.text.lower()):
-        return REJECTED
+        return REJECTED, details
     if r.status_code == 403:
-        return LIMITED  # a valid token whose scopes don't cover this call
-    return UNCHECKED
+        return LIMITED, details  # a valid token whose scopes don't cover this call
+    return UNCHECKED, details

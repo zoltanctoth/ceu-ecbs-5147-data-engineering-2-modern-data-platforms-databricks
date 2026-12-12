@@ -13,7 +13,7 @@ A Starlette app with a SQLite database. Students hand in a Databricks token, and
 - Each student gets a personal link after handing in. Only its hash is stored, so a lost link is replaced from the admin page, not recovered.
 - A token is checked with one read-only call to the workspace. Only Databricks workspace addresses are contacted.
 - The admin page answers only on `DE2_ADMIN_HOST`.
-- The secrets are part of the URLs, so keep access logs off.
+- The secrets are part of the URLs, so keep the web server's own access log off. The app writes its own log instead.
 
 ## Run it locally
 
@@ -21,6 +21,16 @@ Copy `.env.example` to `.env`, fill in the values, then:
 
 ```bash
 uv run --env-file .env uvicorn app:create_app --factory --port 8000 --no-access-log
+```
+
+## Logs
+
+Every request, form check, Databricks call, change, admin action and browser error is one JSON line, on stdout and in `/data/logs/app.log`. The file starts anew each day and is kept for 90 days. All lines of one request share a `request` id, which is also in the `X-Request-ID` response header.
+
+Tokens and secret links are masked. Emails, IP addresses and workspace addresses are logged.
+
+```bash
+docker exec de2-keys cat /data/logs/app.log | jq -c 'select(.student == "name@student.ceu.edu")'
 ```
 
 ## Test
