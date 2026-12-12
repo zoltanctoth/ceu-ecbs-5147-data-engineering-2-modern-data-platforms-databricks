@@ -79,6 +79,10 @@ def test_hand_in_then_list(app, public):
     assert r.status_code == 303
     page = public.get(r.headers["location"])
     assert "handed in" in page.text and TOKEN not in page.text
+    link = f"https://public.test{edit_path(r)}"
+    assert f'value="{link}"' in page.text and "last time" in page.text
+    later = public.get(edit_path(r)).text
+    assert f'value="{link}"' not in later and 'name="host"' in later and 'name="token"' in later
     listing = public.get(f"/submissions/{LIST}").text
     assert "anna<wbr>@student.ceu.edu" in listing and "Works" in listing and TOKEN not in listing
 

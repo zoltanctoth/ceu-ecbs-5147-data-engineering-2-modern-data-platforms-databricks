@@ -19,11 +19,12 @@
     Last updated {{ entry.updated_at|when }}.
   </p>
 
+  {% if saved == "new" %}
   <div class="keep">
-    <label for="link"><b>Save this link.</b> It is the only way to change or delete your key later.</label>
+    <label for="link"><b>Save your personal link now.</b> This is the last time you see it here. You need it to change your token or workspace address later.</label>
     <div class="copy"><input id="link" readonly value="{{ link }}"><button type="button" data-copy="link">Copy link</button></div>
   </div>
-
+  {% else %}
   <form method="post" data-busy="Checking with Databricks…">
     <h2>Change your key</h2>
     <p class="hint">Handed in by {{ entry.email }}</p>
@@ -35,5 +36,6 @@
   <form method="post" action="/edit/{{ link.rsplit('/', 1)[1] }}/delete" class="danger" data-confirm="Delete your key from this app?">
     <button>Delete my key</button>
   </form>
+  {% endif %}
 </main>
 {% endblock %}
