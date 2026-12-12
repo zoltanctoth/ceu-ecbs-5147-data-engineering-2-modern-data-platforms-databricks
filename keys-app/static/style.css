@@ -81,7 +81,7 @@ button:disabled { opacity: 0.6; cursor: default; }
 .split form, .keep, .help { margin-top: 2.2rem; }
 .field { margin-bottom: 1.4rem; }
 .split form h2 + .hint { margin: 0.3rem 0 1.2rem; }
-.help { padding-top: 2rem; border-top: 2px solid #b9ccc6; }
+.help { padding: 1.2rem 1.3rem; background: #f4f9f7; border-radius: 6px; }
 .help ol { margin-top: 0.8rem; padding-left: 1.3rem; }
 .help li { margin-bottom: 0.5rem; padding-left: 0.3rem; }
 .keep { padding: 1.1rem 1.2rem 1.2rem; background: var(--brass); border-radius: 6px; }

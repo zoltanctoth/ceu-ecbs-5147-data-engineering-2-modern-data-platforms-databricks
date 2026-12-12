@@ -14,8 +14,9 @@ Class repository for ECBS5147 at the Central European University.
 1. Open your Databricks workspace.
 2. Click your username at the top right, then **Settings**, then **Developer**.
 3. Next to **Access tokens**, click **Manage**, then **Generate new token**.
-4. Name it after this class and set a lifetime that lasts until the course ends.
-5. Generate it and copy it right away. Databricks shows it only once.
+4. Set the lifetime to 90 days.
+5. Choose **Other APIs** and add three scopes: `workspace`, `jobs` and `scim`.
+6. Generate it and copy it right away. Databricks shows it only once.
 
 You also need your workspace address. Copy it from your browser while Databricks is open. It looks like `https://dbc-1234abcd-5678.cloud.databricks.com`.
 
