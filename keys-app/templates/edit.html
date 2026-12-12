@@ -26,7 +26,7 @@
     <label for="link"><b>Save your personal link now.</b> This is the last time you see it here. You will use it for the whole course, and to change your token or workspace address.</label>
     <div class="copy"><input id="link" readonly value="{{ link }}"><button type="button" data-copy="link">Copy link</button></div>
   </div>
-  {% if mailed %}<p class="lead">We also sent it to {{ entry.email }}. If it isn't there in a few minutes, look in your spam folder.</p>{% endif %}
+  {% if mailed %}<p class="lead">We also sent it to {{ entry.email }}. It may land in your spam folder, so look there too.</p>{% endif %}
   {% else %}
   <section class="labs">
     <p>Solve every lab, bonus labs included. Replace each placeholder with your code, and add a comment in the same cell that says in your own words what it does. Then hand in the week here.</p>
