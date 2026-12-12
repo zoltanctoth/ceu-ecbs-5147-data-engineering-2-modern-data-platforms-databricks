@@ -1,10 +1,13 @@
 """Collects Databricks tokens from a class: student form, submissions list and admin page."""
 
 import asyncio
+import base64
+import binascii
 import json
 import os
 import re
 import secrets
+import time
 from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
@@ -29,6 +32,7 @@ from store import EmailTaken, Store
 
 HERE = Path(__file__).parent
 EMAIL = re.compile(r"[a-z0-9._%+'-]+@[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}")
+MAX_WRONG_PASSWORDS, LOCK_SECONDS = 10, 15 * 60
 TOKEN = re.compile(r"[\x21-\x7e]{20,500}")
 
 STATUS = {
@@ -142,10 +146,14 @@ def create_app() -> Starlette:
         raise RuntimeError("The three URL secrets must differ")
     public_url = os.environ["DE2_PUBLIC_URL"].rstrip("/")
     admin_host = os.environ["DE2_ADMIN_HOST"]
-    admin_base = f"/de2-admin/{admin_secret}"
+    admin_user, admin_password = (
+        os.environ.get("DE2_ADMIN_USER", ""),
+        os.environ.get("DE2_ADMIN_PASSWORD", ""),
+    )
     data_dir = Path(os.environ.get("DE2_DATA_DIR", "data"))
     encryption_key = os.environ["DE2_ENCRYPTION_KEY"]
-    known = [form_secret, list_secret, admin_secret, encryption_key, os.environ.get("DE2_ANTHROPIC_API_KEY")]
+    known = [form_secret, list_secret, admin_secret, encryption_key, admin_password]
+    known.append(os.environ.get("DE2_ANTHROPIC_API_KEY"))
     log.setup(data_dir, [value for value in known if value])
     store = Store(data_dir / "keys.db", encryption_key)
     log.event("started", entries=len(store.all()), public_url=public_url, admin_host=admin_host)
@@ -155,11 +163,50 @@ def create_app() -> Starlette:
             log.event("wrong_secret_link", expected_length=len(expected))
             raise HTTPException(404)
 
+    def admin_base(request: Request) -> str:
+        """The admin page has two addresses: a secret one, and /admin with a password."""
+        return f"/de2-admin/{admin_secret}" if "secret" in request.path_params else "/admin"
+
+    wrong_passwords: dict[str, list[float]] = {}
+
+    def require_password(request: Request) -> None:
+        if not (admin_user and admin_password):
+            raise HTTPException(404)
+        ip = request.headers.get("x-forwarded-for", request.client.host if request.client else "?")
+        now = time.monotonic()
+        for other in [k for k, times in wrong_passwords.items() if times[-1] < now - LOCK_SECONDS]:
+            del wrong_passwords[other]
+        if len(wrong_passwords.get(ip, [])) >= MAX_WRONG_PASSWORDS:
+            log.event("admin_login_locked")
+            raise HTTPException(429, "Too many wrong passwords. Try again in 15 minutes.")
+        kind, _, value = request.headers.get("authorization", "").partition(" ")
+        try:
+            given = base64.b64decode(value, validate=True) if kind.lower() == "basic" else b""
+        except binascii.Error:
+            given = b""
+        if not secrets.compare_digest(given, f"{admin_user}:{admin_password}".encode()):
+            if value:  # a browser's first request has no password yet
+                wrong_passwords.setdefault(ip, []).append(now)
+                log.event("admin_wrong_password")
+            raise HTTPException(
+                401,
+                "Log in to see this page.",
+                {"WWW-Authenticate": 'Basic realm="DE2 admin", charset="UTF-8"'},
+            )
+        wrong_passwords.pop(ip, None)
+        # A browser sends the password by itself, also when another website posts here.
+        if request.method == "POST" and request.headers.get("sec-fetch-site") != "same-origin":
+            log.event("admin_post_from_elsewhere")
+            raise HTTPException(403, "Open the admin page and try again from there.")
+
     def require_admin(request: Request) -> None:
-        require(request, admin_secret)
         if request.url.hostname != admin_host:
             log.event("admin_on_wrong_host")
             raise HTTPException(404)
+        if "secret" in request.path_params:
+            require(request, admin_secret)
+        else:
+            require_password(request)
 
     def require_entry(request: Request) -> dict:
         entry = store.get(request.path_params["id"])
@@ -406,7 +453,7 @@ def create_app() -> Starlette:
             "admin.html",
             status_code,
             entries=store.all(),
-            base=admin_base,
+            base=admin_base(request),
             courses=store.courses(),
             handins=store.handins(),
             checks=store.checks(),
@@ -438,7 +485,7 @@ def create_app() -> Starlette:
         for values in new:
             store.set_course(*values)
         log.event("courses_changed", courses=new)
-        return RedirectResponse(f"{admin_base}?done=courses", 303)
+        return RedirectResponse(f"{admin_base(request)}?done=courses", 303)
 
     async def admin_update(request: Request):
         require_admin(request)
@@ -449,7 +496,7 @@ def create_app() -> Starlette:
             try:
                 store.update(entry["id"], **clean)
                 log_change("admin", entry, clean, bool(data.get("token")))
-                return RedirectResponse(f"{admin_base}?done=saved", 303)
+                return RedirectResponse(f"{admin_base(request)}?done=saved", 303)
             except EmailTaken:
                 log.event("email_already_used", email=clean["email"])
                 errors = {"email": "Another entry already uses this email."}
@@ -472,7 +519,7 @@ def create_app() -> Starlette:
 
     async def admin_check(request: Request):
         require_admin(request)
-        return check_page(request, store.check(request.path_params["check"]), admin_base)
+        return check_page(request, store.check(request.path_params["check"]), admin_base(request))
 
     async def admin_originals(request: Request):
         """Take the plain course notebooks from this workspace, to compare hand-ins with."""
@@ -491,13 +538,13 @@ def create_app() -> Starlette:
             log.event("original_saved", week=c["week"], files=len(files), labs=found)
         if problems:
             return admin_page(request, 422, problem=" ".join(problems))
-        return RedirectResponse(f"{admin_base}?done=originals", 303)
+        return RedirectResponse(f"{admin_base(request)}?done=originals", 303)
 
     async def admin_delete(request: Request):
         require_admin(request)
         store.delete(require_entry(request)["id"])
         log.event("key_deleted", by="admin")
-        return RedirectResponse(f"{admin_base}?done=deleted", 303)
+        return RedirectResponse(f"{admin_base(request)}?done=deleted", 303)
 
     async def admin_delete_all(request: Request):
         require_admin(request)
@@ -506,7 +553,7 @@ def create_app() -> Starlette:
         count = len(store.all())
         store.delete_all()
         log.event("all_keys_deleted", count=count)
-        return RedirectResponse(f"{admin_base}?done=deleted-all", 303)
+        return RedirectResponse(f"{admin_base(request)}?done=deleted-all", 303)
 
     def with_token() -> list[dict]:
         return [e for e in store.all() if e["status"] != databricks.DELETED]
@@ -522,7 +569,7 @@ def create_app() -> Starlette:
                 log.event("key_rechecked", student=entry["email"], before=entry["status"], after=status)
 
         await asyncio.gather(*(recheck(e) for e in with_token()))
-        return RedirectResponse(f"{admin_base}?done=checked", 303)
+        return RedirectResponse(f"{admin_base(request)}?done=checked", 303)
 
     async def admin_export(request: Request):
         require_admin(request)
@@ -573,8 +620,21 @@ def create_app() -> Starlette:
             text="Check that you copied all of it. If you lost your personal link, ask Zoltan for a new one.",
         )
 
-    admin_path = "/de2-admin/{secret}"
-    entry_path = admin_path + "/{id:int}"
+    def admin_routes(path: str) -> list[Route]:
+        return [
+            Route(path, admin),
+            Route(path + "/courses", admin_courses, methods=["POST"]),
+            Route(path + "/recheck", admin_recheck, methods=["POST"]),
+            Route(path + "/export", admin_export, methods=["POST"]),
+            Route(path + "/delete-all", admin_delete_all, methods=["POST"]),
+            Route(path + "/checks/{check:int}", admin_check),
+            Route(path + "/{id:int}/originals", admin_originals, methods=["POST"]),
+            Route(path + "/{id:int}", admin_update, methods=["POST"]),
+            Route(path + "/{id:int}/reveal", admin_reveal, methods=["POST"]),
+            Route(path + "/{id:int}/new-link", admin_new_link, methods=["POST"]),
+            Route(path + "/{id:int}/delete", admin_delete, methods=["POST"]),
+        ]
+
     app = Starlette(
         routes=[
             Route("/", home),
@@ -592,17 +652,8 @@ def create_app() -> Starlette:
             Route("/me/{secret}/repo/{week:int}", set_repo, methods=["POST"]),
             Route("/me/{secret}/checks/{check:int}", student_check),
             Route("/submissions/{secret}", submissions),
-            Route(admin_path, admin),
-            Route(admin_path + "/courses", admin_courses, methods=["POST"]),
-            Route(admin_path + "/recheck", admin_recheck, methods=["POST"]),
-            Route(admin_path + "/export", admin_export, methods=["POST"]),
-            Route(admin_path + "/delete-all", admin_delete_all, methods=["POST"]),
-            Route(admin_path + "/checks/{check:int}", admin_check),
-            Route(entry_path + "/originals", admin_originals, methods=["POST"]),
-            Route(entry_path, admin_update, methods=["POST"]),
-            Route(entry_path + "/reveal", admin_reveal, methods=["POST"]),
-            Route(entry_path + "/new-link", admin_new_link, methods=["POST"]),
-            Route(entry_path + "/delete", admin_delete, methods=["POST"]),
+            *admin_routes("/de2-admin/{secret}"),
+            *admin_routes("/admin"),
         ],
         exception_handlers={HTTPException: http_error},
         lifespan=lifespan,

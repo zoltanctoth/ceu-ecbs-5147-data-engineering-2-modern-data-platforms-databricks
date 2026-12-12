@@ -42,6 +42,8 @@ def app(monkeypatch, tmp_path, status):
         "DE2_ENCRYPTION_KEY": Fernet.generate_key().decode(),
         "DE2_PUBLIC_URL": "https://public.test",
         "DE2_ADMIN_HOST": "admin.test",
+        "DE2_ADMIN_USER": "teacher",
+        "DE2_ADMIN_PASSWORD": "chalk",
         "DE2_DATA_DIR": str(tmp_path),
     }
     for k, v in env.items():
@@ -522,3 +524,47 @@ def test_token_check(monkeypatch, answers, expected):
         databricks.httpx, "AsyncClient", lambda **kw: real(**kw | {"transport": httpx.MockTransport(handler)})
     )
     assert asyncio.run(databricks._check_token(HOST, TOKEN))[0] == expected
+
+
+def test_admin_with_a_password(public, admin):
+    hand_in(public)
+    assert public.get("/admin", auth=("teacher", "chalk")).status_code == 404  # only on the admin's host
+    r = admin.get("/admin")
+    assert r.status_code == 401 and r.headers["www-authenticate"].startswith("Basic")
+    assert admin.get("/admin", auth=("teacher", "wrong")).status_code == 401
+    assert admin.get("/admin", headers={"Authorization": "Basic %%%"}).status_code == 401
+    admin.auth = ("teacher", "chalk")
+    page = admin.get("/admin").text
+    assert "anna@student.ceu.edu" in page and 'action="/admin/1/delete"' in page and ADMIN not in page
+    # Another website can make the browser post here with the saved password.
+    for headers in ({}, {"Sec-Fetch-Site": "cross-site"}):
+        assert admin.post("/admin/1/delete", headers=headers).status_code == 403
+    ours = {"Sec-Fetch-Site": "same-origin"}
+    assert admin.post("/admin/1/reveal", headers=ours).json() == {"token": TOKEN}
+    r = admin.post("/admin/1/delete", headers=ours, follow_redirects=False)
+    assert r.headers["location"] == "/admin?done=deleted"
+
+
+def test_every_admin_route_needs_the_password(app, admin):
+    paths = [r.path for r in app.routes if r.path.startswith("/admin")]
+    assert len(paths) == 11
+    for route in app.routes:
+        if route.path.startswith("/admin"):
+            path = route.path.replace("{id:int}", "1").replace("{check:int}", "1")
+            method = "POST" if "POST" in route.methods else "GET"
+            assert admin.request(method, path, headers={"Sec-Fetch-Site": "same-origin"}).status_code == 401
+
+
+def test_password_guessing_is_stopped(admin):
+    for _ in range(10):
+        assert admin.get("/admin", auth=("teacher", "guess")).status_code == 401
+    assert admin.get("/admin", auth=("teacher", "chalk")).status_code == 429
+    other = {"X-Forwarded-For": "10.0.0.9"}
+    assert admin.get("/admin", auth=("teacher", "chalk"), headers=other).status_code == 200
+
+
+def test_no_password_set_means_no_admin_page(app, monkeypatch):
+    monkeypatch.setenv("DE2_ADMIN_PASSWORD", "")
+    admin = TestClient(create_app(), base_url="https://admin.test")
+    assert admin.get("/admin", auth=("teacher", "")).status_code == 404
+    assert admin.get(f"/de2-admin/{ADMIN}").status_code == 200
