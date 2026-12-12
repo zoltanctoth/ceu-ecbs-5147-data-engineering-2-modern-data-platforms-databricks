@@ -151,7 +151,7 @@ def create_app() -> Starlette:
             return page(request, "form.html", values={}, errors={})
         data = await _form(request)
         taken = {
-            "email": "A key is already handed in for this email. Open your private personal link to change it, or ask Zoltan for a new link."
+            "email": "A key is already handed in for this email. Open your personal link to change it, or ask Zoltan for a new link."
         }
         if store.email_exists(data.get("email", "").lower()):
             errors = taken
