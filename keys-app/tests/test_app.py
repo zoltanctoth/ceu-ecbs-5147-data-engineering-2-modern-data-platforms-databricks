@@ -238,6 +238,7 @@ def test_headers(public):
     "value, host",
     [
         (f"https://{HOST}/?o=123#job", HOST),
+        (f"https://{HOST}/settings/user/developer/access-tokens?o=7474650000000000", HOST),
         (f"  {HOST.upper()} ", HOST),
         ("adb-123.4.azuredatabricks.net", "adb-123.4.azuredatabricks.net"),
         ("https://accounts.cloud.databricks.com", None),
