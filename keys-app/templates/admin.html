@@ -21,6 +21,14 @@
   </div>
   {% endif %}
 
+  <section class="links">
+    <h2>Links</h2>
+    <label for="form-link"><b>For students:</b> <a href="{{ form_link }}">the page where they hand in their key</a></label>
+    <div class="copy"><input id="form-link" readonly value="{{ form_link }}"><button type="button" data-copy="form-link">Copy link</button></div>
+    <label for="list-link"><b>For you:</b> <a href="{{ list_link }}">the list of who handed in</a>, without tokens</label>
+    <div class="copy"><input id="list-link" readonly value="{{ list_link }}"><button type="button" data-copy="list-link">Copy link</button></div>
+  </section>
+
   <form method="post" action="{{ base }}/courses" class="courses">
     <h2>Weeks and deadlines</h2>
     <p class="hint">The course name must match the folder in the students' workspaces. Students don't see a week without a course. Deadlines are in Vienna time.</p>

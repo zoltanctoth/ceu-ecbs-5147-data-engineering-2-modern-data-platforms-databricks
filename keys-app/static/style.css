@@ -43,6 +43,8 @@ button:disabled { opacity: 0.6; cursor: default; }
 [hidden] { display: none !important; }
 .copy { display: flex; gap: 0.6rem; margin-top: 0.35rem; }
 .copy input { margin: 0; flex: 1; }
+.links { margin: 2rem 0; }
+.links .copy { margin-bottom: 1.2rem; }
 
 /* The board: pegs, name plates and keys */
 .board, .wall { background-color: var(--board); color: var(--mist); }

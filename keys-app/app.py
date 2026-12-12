@@ -454,6 +454,8 @@ def create_app() -> Starlette:
             status_code,
             entries=store.all(),
             base=admin_base(request),
+            form_link=f"{public_url}/hand-in/{form_secret}",
+            list_link=f"{public_url}/submissions/{list_secret}",
             courses=store.courses(),
             handins=store.handins(),
             checks=store.checks(),

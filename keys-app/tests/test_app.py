@@ -536,6 +536,7 @@ def test_admin_with_a_password(public, admin):
     admin.auth = ("teacher", "chalk")
     page = admin.get("/admin").text
     assert "anna@student.ceu.edu" in page and 'action="/admin/1/delete"' in page and ADMIN not in page
+    assert f"https://public.test/hand-in/{FORM}" in page and f"https://public.test/submissions/{LIST}" in page
     # Another website can make the browser post here with the saved password.
     for headers in ({}, {"Sec-Fetch-Site": "cross-site"}):
         assert admin.post("/admin/1/delete", headers=headers).status_code == 403
