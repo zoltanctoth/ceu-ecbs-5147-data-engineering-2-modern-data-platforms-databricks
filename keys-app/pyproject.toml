@@ -1,0 +1,25 @@
+[project]
+name = "de2-keys"
+version = "0.1.0"
+description = "Collects Databricks access tokens from students of a CEU class"
+requires-python = ">=3.13,<3.14"
+dependencies = [
+    "cryptography",
+    "httpx",
+    "jinja2",
+    "python-multipart",
+    "starlette",
+    "uvicorn",
+]
+
+[dependency-groups]
+dev = ["pytest", "ruff"]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+
+[tool.ruff]
+line-length = 110

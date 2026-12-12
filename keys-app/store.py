@@ -1,0 +1,124 @@
+"""SQLite storage. Tokens are encrypted, edit links are stored only as hashes."""
+
+import hashlib
+import secrets
+import sqlite3
+from contextlib import contextmanager
+from datetime import UTC, datetime
+from pathlib import Path
+
+from cryptography.fernet import Fernet
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS entries (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    email TEXT NOT NULL UNIQUE,
+    host TEXT NOT NULL,
+    token BLOB NOT NULL,
+    status TEXT NOT NULL,
+    edit_hash TEXT NOT NULL UNIQUE,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    checked_at TEXT NOT NULL
+)
+"""
+
+
+class EmailTaken(Exception):
+    pass
+
+
+def _now() -> str:
+    return datetime.now(UTC).isoformat(timespec="seconds")
+
+
+def _hash(edit_token: str) -> str:
+    return hashlib.sha256(edit_token.encode()).hexdigest()
+
+
+class Store:
+    def __init__(self, path: Path, key: str):
+        self.path = path
+        self.fernet = Fernet(key)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with self._db() as db:
+            db.execute(SCHEMA)
+
+    @contextmanager
+    def _db(self):
+        db = sqlite3.connect(self.path, timeout=10)
+        db.row_factory = sqlite3.Row
+        db.execute("PRAGMA secure_delete = ON")  # overwrite deleted rows on disk
+        try:
+            with db:
+                yield db
+        except sqlite3.IntegrityError as e:
+            if "entries.email" in str(e):
+                raise EmailTaken from e
+            raise
+        finally:
+            db.close()
+
+    def all(self) -> list[dict]:
+        with self._db() as db:
+            rows = db.execute("SELECT * FROM entries ORDER BY email").fetchall()
+        return [dict(r) for r in rows]
+
+    def get(self, entry_id: int) -> dict | None:
+        with self._db() as db:
+            row = db.execute("SELECT * FROM entries WHERE id = ?", (entry_id,)).fetchone()
+        return dict(row) if row else None
+
+    def by_edit_token(self, edit_token: str) -> dict | None:
+        with self._db() as db:
+            row = db.execute("SELECT * FROM entries WHERE edit_hash = ?", (_hash(edit_token),)).fetchone()
+        return dict(row) if row else None
+
+    def email_exists(self, email: str) -> bool:
+        with self._db() as db:
+            return db.execute("SELECT 1 FROM entries WHERE email = ?", (email,)).fetchone() is not None
+
+    def decrypt(self, entry: dict) -> str:
+        return self.fernet.decrypt(entry["token"]).decode()
+
+    def add(self, email: str, host: str, token: str, status: str) -> str:
+        """Store a new entry and return its edit token, which cannot be read back later."""
+        edit_token, now = secrets.token_urlsafe(32), _now()
+        with self._db() as db:
+            db.execute(
+                "INSERT INTO entries (email, host, token, status, edit_hash, created_at, updated_at, checked_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (email, host, self.fernet.encrypt(token.encode()), status, _hash(edit_token), now, now, now),
+            )
+        return edit_token
+
+    def update(self, entry_id: int, email: str, host: str, token: str, status: str) -> None:
+        now = _now()
+        with self._db() as db:
+            db.execute(
+                "UPDATE entries SET email = ?, host = ?, token = ?, status = ?, updated_at = ?, checked_at = ?"
+                " WHERE id = ?",
+                (email, host, self.fernet.encrypt(token.encode()), status, now, now, entry_id),
+            )
+
+    def set_status(self, entry: dict, status: str) -> None:
+        with self._db() as db:
+            # Matching on the token too: the student may have replaced it while the check was running.
+            db.execute(
+                "UPDATE entries SET status = ?, checked_at = ? WHERE id = ? AND token = ?",
+                (status, _now(), entry["id"], entry["token"]),
+            )
+
+    def reset_edit_token(self, entry_id: int) -> str:
+        edit_token = secrets.token_urlsafe(32)
+        with self._db() as db:
+            db.execute("UPDATE entries SET edit_hash = ? WHERE id = ?", (_hash(edit_token), entry_id))
+        return edit_token
+
+    def delete(self, entry_id: int) -> None:
+        with self._db() as db:
+            db.execute("DELETE FROM entries WHERE id = ?", (entry_id,))
+
+    def delete_all(self) -> None:
+        with self._db() as db:
+            db.execute("DELETE FROM entries")

@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% from "base.html" import key %}
+{% block title %}Keys handed in{% endblock %}
+{% block body_class %}wall{% endblock %}
+{% block body %}
+<main>
+  {% set ok = entries|selectattr("status", "in", ["working", "limited"])|list|length %}
+  <header>
+    <h1>{{ entries|length }} {{ "key" if entries|length == 1 else "keys" }} handed in</h1>
+    {% if entries %}<p>{% if ok == entries|length %}Databricks accepted all of them.{% else %}Databricks accepted {{ ok }}. The others need another look.{% endif %}</p>{% endif %}
+  </header>
+  {% if entries %}
+  <ul class="rack">
+    {% for e in entries %}
+    <li class="peg">
+      <p class="plate" title="{{ e.email }}">{{ e.email.split("@")[0] }}</p>
+      {{ key(e.status) }}
+      <p class="status">{{ STATUS[e.status] }}</p>
+      <p class="small">{{ e.email.split("@")[0] }}<wbr>@{{ e.email.split("@")[1] }}</p>
+      <p class="small">{{ e.host.split(".")[0] }}</p>
+      <p class="small">{{ e.updated_at|when }}</p>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="lead">The board is empty. Share the hand-in link with the class and reload this page.</p>
+  {% endif %}
+</main>
+{% endblock %}

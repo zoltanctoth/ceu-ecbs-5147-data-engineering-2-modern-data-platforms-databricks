@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+{% block title %}Manage keys{% endblock %}
+{% block body_class %}admin{% endblock %}
+{% block body %}
+<main>
+  <header>
+    <h1>Manage keys</h1>
+    <div class="tools">
+      <form method="post" action="{{ base }}/recheck" data-busy="Checking…"><button {% if not entries %}disabled{% endif %}>Check all keys</button></form>
+      <form method="post" action="{{ base }}/export"><button {% if not entries %}disabled{% endif %}>Download .databrickscfg</button></form>
+    </div>
+  </header>
+
+  {% set notes = {"saved": "Changes saved.", "deleted": "Key deleted.", "deleted-all": "All keys deleted.", "checked": "All keys checked."} %}
+  {% if notes.get(done) %}<p class="note" role="status">{{ notes[done] }}</p>{% endif %}
+  {% if problem %}<p class="note bad" role="alert">{{ problem }}</p>{% endif %}
+  {% if new_link %}
+  <div class="keep" role="status">
+    <label for="link"><b>New edit link for {{ new_link_for }}.</b> The old link no longer works. This one is shown only now.</label>
+    <div class="copy"><input id="link" readonly value="{{ new_link }}"><button type="button" data-copy="link">Copy link</button></div>
+  </div>
+  {% endif %}
+
+  {% if entries %}
+  <ul class="entries">
+    {% for e in entries %}
+    <li>
+      <details>
+        <summary>
+          <b>{{ e.email }}</b>
+          <span class="state state-{{ e.status }}">{{ STATUS[e.status] }}</span>
+          <span class="small">Updated {{ e.updated_at|when }}</span>
+        </summary>
+        <div class="entry">
+          <div class="field">
+            <label for="shown-{{ e.id }}">Stored token</label>
+            <div class="copy">
+              <input id="shown-{{ e.id }}" readonly value="••••••••••••••••" data-hidden>
+              <button type="button" data-reveal="{{ base }}/{{ e.id }}/reveal" data-target="shown-{{ e.id }}">Show token</button>
+              <button type="button" data-copy="shown-{{ e.id }}" hidden>Copy token</button>
+            </div>
+          </div>
+          <form method="post" action="{{ base }}/{{ e.id }}" data-busy="Checking with Databricks…">
+            <div class="field"><label for="email-{{ e.id }}">Email</label><input id="email-{{ e.id }}" name="email" type="email" required value="{{ e.email }}"></div>
+            <div class="field"><label for="host-{{ e.id }}">Workspace address</label><input id="host-{{ e.id }}" name="host" required value="{{ e.host }}" spellcheck="false"></div>
+            <div class="field"><label for="token-{{ e.id }}">New token</label><p class="hint">Leave empty to keep the stored one.</p><input id="token-{{ e.id }}" name="token" type="password" autocomplete="off"></div>
+            <button class="primary">Save changes</button>
+          </form>
+          <div class="tools">
+            <form method="post" action="{{ base }}/{{ e.id }}/new-link" data-confirm="Make a new edit link for {{ e.email }}? The old one stops working."><button>Make new edit link</button></form>
+            <form method="post" action="{{ base }}/{{ e.id }}/delete" data-confirm="Delete the key of {{ e.email }}?" class="danger"><button>Delete key</button></form>
+          </div>
+        </div>
+      </details>
+    </li>
+    {% endfor %}
+  </ul>
+  <form method="post" action="{{ base }}/delete-all" class="danger wipe">
+    <label for="confirm">End of the course? Type <b>delete all</b> to remove every key.</label>
+    <div class="copy"><input id="confirm" name="confirm" autocomplete="off" required><button>Delete all keys</button></div>
+  </form>
+  {% else %}
+  <p class="lead">No keys yet. They show up here as soon as students hand them in.</p>
+  {% endif %}
+</main>
+{% endblock %}

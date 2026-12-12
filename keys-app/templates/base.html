@@ -1,0 +1,32 @@
+{% macro key(status) -%}
+<svg class="key key-{{ status }}" viewBox="0 0 80 156" aria-hidden="true">
+  <g class="swing"><g transform="translate(0 -22)">
+    <path class="metal" fill-rule="evenodd" d="M40 26a30 30 0 0 1 9 58.6V165l-9 10-9-10v-5h-13v-11h13v-8h-9v-11h9V84.6A30 30 0 0 1 40 26Zm0 12a10 10 0 1 0 0 20 10 10 0 0 0 0-20Z"/>
+    <path class="groove" d="M42 92v66"/>
+  </g></g>
+  <path class="hook" d="M40 2v14a9 9 0 1 0 9 9"/>
+</svg>
+{%- endmacro %}
+{% macro field(name, label, value, errors, hint="", type="text", extra="") -%}
+<div class="field">
+  <label for="{{ name }}">{{ label }}</label>
+  {% if hint %}<p class="hint" id="{{ name }}-hint">{{ hint }}</p>{% endif %}
+  <input id="{{ name }}" name="{{ name }}" type="{{ type }}" value="{{ value or '' }}" {{ extra|safe }}
+    aria-describedby="{{ name }}-hint {{ name }}-error" {% if errors.get(name) %}aria-invalid="true"{% endif %}>
+  {% if errors.get(name) %}<p class="error" id="{{ name }}-error">{{ errors[name] }}</p>{% endif %}
+</div>
+{%- endmacro %}
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Data Engineering 2{% endblock %}</title>
+  <link rel="icon" href="{{ static }}/key.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="{{ static }}/style.css">
+  <script src="{{ static }}/app.js" defer></script>
+</head>
+<body class="{% block body_class %}{% endblock %}">
+{% block body %}{% endblock %}
+</body>
+</html>

@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% from "base.html" import key, field %}
+{% block title %}Your Databricks key{% endblock %}
+{% block body_class %}split{% endblock %}
+{% block body %}
+<aside class="board">
+  <div class="peg {% if saved %}arrive{% endif %}">
+    <p class="plate">{{ entry.email.split("@")[0] }}</p>
+    {{ key(entry.status) }}
+  </div>
+</aside>
+<main>
+  <h1>{% if saved == "new" %}Your key is handed in{% elif saved %}Your changes are saved{% else %}Your Databricks key{% endif %}</h1>
+  <p class="lead">
+    {% if entry.status == "working" %}Databricks accepted it.
+    {% elif entry.status == "limited" %}Databricks accepted it, but its permissions are limited.
+    {% elif entry.status == "unchecked" %}It is saved, but Databricks didn't answer when we checked it.
+    {% else %}It no longer works. Replace it below.{% endif %}
+    Last updated {{ entry.updated_at|when }}.
+  </p>
+
+  <div class="keep">
+    <label for="link"><b>Save this link.</b> It is the only way to change or delete your key later.</label>
+    <div class="copy"><input id="link" readonly value="{{ link }}"><button type="button" data-copy="link">Copy link</button></div>
+  </div>
+
+  <form method="post" data-busy="Checking with Databricks…">
+    <h2>Change your key</h2>
+    <p class="hint">Handed in by {{ entry.email }}</p>
+    {{ field("host", "Workspace address", values.host, errors, "", "text", 'required inputmode="url" autocomplete="off" spellcheck="false"') }}
+    {{ field("token", "New access token", "", errors, "Leave empty to keep the one you handed in.", "password", 'autocomplete="off" spellcheck="false"') }}
+    <button class="primary">Save changes</button>
+  </form>
+
+  <form method="post" action="/edit/{{ link.rsplit('/', 1)[1] }}/delete" class="danger" data-confirm="Delete your key from this app?">
+    <button>Delete my key</button>
+  </form>
+</main>
+{% endblock %}

@@ -1,0 +1,8 @@
+*
+!app.py
+!databricks.py
+!store.py
+!pyproject.toml
+!uv.lock
+!static
+!templates
