@@ -11,12 +11,12 @@
 </aside>
 <main>
   <h1>Hand in your Databricks key</h1>
-  <p class="lead">For Data Engineering 2 at CEU. Zoltan uses it to connect to your workspace during the course.</p>
+  <p class="lead">For Data Engineering 2 at CEU. It is used to copy your labs from your workspace when you hand them in, and to run them.</p>
 
   <form method="post" data-busy="Checking with Databricks…">
     {{ field("email", "Email", values.email, errors, "The one you use for this class.", "email", 'required autocomplete="email" data-engrave') }}
     {{ field("host", "Workspace address", values.host, errors, "Copy it from your browser while Databricks is open. Any page works.", "text", 'required inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://dbc-1234abcd-5678.cloud.databricks.com"') }}
-    {{ field("token", "Access token", "", errors, "It is stored encrypted. Only Zoltan can read it.", "password", 'required autocomplete="off" spellcheck="false"') }}
+    {{ field("token", "Access token", "", errors, "It needs the scopes workspace, jobs and scim. It is stored encrypted, and only Zoltan can read it.", "password", 'required autocomplete="off" spellcheck="false"') }}
     <button class="primary">Hand in key</button>
   </form>
 
@@ -27,6 +27,7 @@
       <li>Click your username at the top right, then <b>Settings</b>, then <b>Developer</b>.</li>
       <li>Next to <b>Access tokens</b>, click <b>Manage</b>, then <b>Generate new token</b>.</li>
       <li>Name it after this class and set a lifetime that lasts until the course ends.</li>
+      <li>Choose <b>Other APIs</b> and add the scopes <b>workspace</b>, <b>jobs</b> and <b>scim</b>.</li>
       <li>Generate it and copy it right away. Databricks shows it only once.</li>
     </ol>
   </section>

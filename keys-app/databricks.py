@@ -15,12 +15,13 @@ WORKSPACE = re.compile(
     r"|\d+\.\d+\.gcp\.databricks\.com"
 )
 
-WORKING, LIMITED, UNCHECKED, REJECTED, NO_WORKSPACE = (
+WORKING, LIMITED, UNCHECKED, REJECTED, NO_WORKSPACE, DELETED = (
     "working",
     "limited",
     "unchecked",
     "rejected",
     "no-workspace",
+    "deleted",
 )
 
 
@@ -42,6 +43,23 @@ async def check_token(host: str, token: str) -> str:
     return status
 
 
+async def _check_permissions(host: str, token: str) -> tuple[str, dict]:
+    """Copying the labs needs the workspace scope, running them needs jobs."""
+    calls = {"workspace": "2.0/workspace/get-status?path=/", "jobs": "2.2/jobs/list?limit=1"}
+    missing = []
+    try:
+        async with httpx.AsyncClient(timeout=10, follow_redirects=False) as client:
+            for scope, path in calls.items():
+                r = await client.get(
+                    f"https://{host}/api/{path}", headers={"Authorization": f"Bearer {token}"}
+                )
+                if r.status_code == 403 and "scope" in r.text.lower():
+                    missing.append(scope)
+    except httpx.HTTPError as e:
+        return UNCHECKED, {"error": repr(e)}
+    return (LIMITED if missing else WORKING), {"http_status": 200, "missing_scopes": missing}
+
+
 async def _check_token(host: str, token: str) -> tuple[str, dict]:
     try:
         async with httpx.AsyncClient(timeout=10, follow_redirects=False) as client:
@@ -53,7 +71,7 @@ async def _check_token(host: str, token: str) -> tuple[str, dict]:
     except httpx.HTTPError as e:
         return UNCHECKED, {"error": repr(e)}
     if r.status_code == 200:
-        return WORKING, {"http_status": 200}
+        return await _check_permissions(host, token)
     # Only for failures: a success would put the student's profile in the log.
     details = {"http_status": r.status_code, "answer": r.text[:500].replace(token, "[token]")}
     if r.status_code == 401 or (r.status_code == 403 and "invalid access token" in r.text.lower()):

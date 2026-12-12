@@ -6,7 +6,6 @@ import re
 import secrets
 from datetime import datetime
 from pathlib import Path
-from zoneinfo import ZoneInfo
 
 from starlette.applications import Starlette
 from starlette.exceptions import HTTPException
@@ -17,27 +16,30 @@ from starlette.staticfiles import StaticFiles
 from starlette.templating import Jinja2Templates
 
 import databricks
+import labs
 import log
 import mail
+from labs import VIENNA
 from store import EmailTaken, Store
 
 HERE = Path(__file__).parent
 EMAIL = re.compile(r"[a-z0-9._%+'-]+@[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}")
 TOKEN = re.compile(r"[\x21-\x7e]{20,500}")
-VIENNA = ZoneInfo("Europe/Vienna")
 
 STATUS = {
     databricks.WORKING: "Works",
-    databricks.LIMITED: "Limited permissions",
+    databricks.LIMITED: "Missing permissions",
     databricks.UNCHECKED: "Not checked yet",
     databricks.REJECTED: "Rejected by Databricks",
     databricks.NO_WORKSPACE: "Workspace not found",
+    databricks.DELETED: "Deleted by the student",
 }
 
 templates = Jinja2Templates(HERE / "templates")
 templates.env.filters["when"] = lambda iso: (
     datetime.fromisoformat(iso).astimezone(VIENNA).strftime("%-d %b, %H:%M")
 )
+templates.env.filters["deadline"] = lambda local: datetime.fromisoformat(local).strftime("%A %-d %B, %H:%M")
 templates.env.globals["STATUS"] = STATUS
 
 
@@ -80,11 +82,13 @@ def _secret(name: str) -> str:
 
 
 async def _form(request: Request) -> dict[str, str]:
-    form = await request.form(max_files=0, max_fields=10)
+    form = await request.form(max_files=0, max_fields=20)
     return {k: v.strip() for k, v in form.items() if isinstance(v, str)}
 
 
-async def _validate(data: dict[str, str], current_token: str | None = None) -> tuple[dict, dict]:
+async def _validate(
+    data: dict[str, str], current_token: str | None = None, strict: bool = True
+) -> tuple[dict, dict]:
     """Return (clean values, errors by field). A blank token keeps the current one."""
     errors = {}
     email = data.get("email", "").lower()
@@ -116,6 +120,10 @@ async def _validate(data: dict[str, str], current_token: str | None = None) -> t
         elif status == databricks.REJECTED:
             errors["token"] = (
                 "Databricks rejected this token for this workspace. Create a new one and paste it here."
+            )
+        elif status == databricks.LIMITED and strict:
+            errors["token"] = (
+                "This token can't open and run your notebooks. Create a new one with the scopes workspace, jobs and scim."
             )
     log.event("form_checked", accepted=not errors, key_status=status, errors=errors)
     return {"email": email, "host": host, "token": token, "status": status}, errors
@@ -170,6 +178,21 @@ def create_app() -> Starlette:
             request, name, context | {"static": static}, status_code=status_code
         )
 
+    handing_in: set[tuple[int, int]] = set()
+
+    def weeks_of(entry: dict) -> list[dict]:
+        done = store.handins(entry["id"]).get(entry["id"], {})
+        return [
+            c
+            | {
+                "handin": done.get(c["week"]),
+                "open": labs.is_open(c["deadline"], c["week"] in done),
+                "past": labs.is_past(c["deadline"]),
+            }
+            for c in store.courses()
+            if c["folder"]
+        ]
+
     def log_change(who: str, before: dict, after: dict, new_token: bool) -> None:
         changed = {k: [before[k], after[k]] for k in ("email", "host", "status") if before[k] != after[k]}
         log.event("key_changed", by=who, changed=changed, new_token=new_token)
@@ -202,11 +225,11 @@ def create_app() -> Starlette:
                 log.event("email_already_used", email=clean["email"])
         return page(request, "form.html", 422, values=data, errors=errors)
 
-    async def edit(request: Request):
+    async def edit(request: Request, problem: dict | None = None):
         edit_token = request.path_params["secret"]
         entry = require_student(request)
         link, values, errors = f"{public_url}/me/{edit_token}", entry, {}
-        if request.method == "POST":
+        if request.method == "POST" and not problem:
             data = await _form(request)
             data["email"] = entry["email"]  # only the admin can change the email
             clean, errors = await _validate(data, store.decrypt(entry))
@@ -218,8 +241,11 @@ def create_app() -> Starlette:
         return page(
             request,
             "edit.html",
-            422 if errors else 200,
+            422 if errors or problem else 200,
             entry=entry,
+            weeks=weeks_of(entry),
+            handed_in=request.query_params.get("handed-in"),
+            problem=problem,
             values=values,
             errors=errors,
             link=link,
@@ -229,36 +255,99 @@ def create_app() -> Starlette:
 
     async def edit_delete(request: Request):
         entry = require_student(request)
-        store.delete(entry["id"])
+        store.forget_token(entry["id"])
         log.event("key_deleted", by="student")
         return page(
             request,
             "message.html",
             title="Key deleted",
-            text="Your token is gone from this app. Revoke it in Databricks too, under Settings, Developer, Access tokens.",
+            text="Your token is gone from this app. Revoke it in Databricks too, under Settings, Developer, Access tokens. Your personal link and the labs you handed in are kept.",
         )
+
+    async def hand_in_week(request: Request):
+        entry, week = require_student(request), request.path_params["week"]
+        course = next((w for w in weeks_of(entry) if w["week"] == week), None)
+        if not course:
+            raise HTTPException(404)
+        key, problem = (entry["id"], week), None
+        if not course["open"]:
+            problem = "The deadline has passed, and you have already handed in this week."
+        elif entry["status"] == databricks.DELETED:
+            problem = "You deleted your token. Hand in a new one below, then try again."
+        elif key in handing_in:
+            problem = "We are still copying your labs. Reload this page in a minute."
+        else:
+            handing_in.add(key)
+            try:
+                found, files = [], {}
+                files, found = await labs.fetch(entry["host"], store.decrypt(entry), course["folder"])
+                store.add_handin(entry["id"], week, course["folder"], course["past"], found, files)
+            except labs.HandInError as e:
+                problem = str(e)
+            finally:
+                handing_in.discard(key)
+        if problem:
+            log.event("labs_not_handed_in", week=week, reason=problem)
+            return await edit(request, {"week": week, "text": problem})
+        log.event("labs_handed_in", week=week, late=course["past"], files=len(files), labs=found)
+        return RedirectResponse(f"/me/{request.path_params['secret']}?handed-in={week}#week-{week}", 303)
 
     # Submissions list: never contains tokens
 
     async def submissions(request: Request):
         require(request, list_secret)
-        entries = [{k: e[k] for k in ("email", "host", "status", "updated_at")} for e in store.all()]
+        done = store.handins()
+        entries = [
+            {k: e[k] for k in ("email", "host", "status", "updated_at")}
+            | {"weeks": sorted(done.get(e["id"], {}))}
+            for e in store.all()
+        ]
         return page(request, "list.html", entries=entries)
 
     # Admin
 
     def admin_page(request: Request, status_code: int = 200, **context):
-        return page(request, "admin.html", status_code, entries=store.all(), base=admin_base, **context)
+        return page(
+            request,
+            "admin.html",
+            status_code,
+            entries=store.all(),
+            base=admin_base,
+            courses=store.courses(),
+            handins=store.handins(),
+            **context,
+        )
 
     async def admin(request: Request):
         require_admin(request)
         return admin_page(request, done=request.query_params.get("done"))
 
+    async def admin_courses(request: Request):
+        require_admin(request)
+        data = await _form(request)
+        try:
+            new = [
+                (
+                    c["week"],
+                    data[f"folder-{c['week']}"][:200],
+                    datetime.strptime(data[f"deadline-{c['week']}"][:16], "%Y-%m-%dT%H:%M").isoformat(
+                        timespec="minutes"
+                    ),
+                )
+                for c in store.courses()
+            ]
+        except (KeyError, ValueError):
+            return admin_page(request, 422, problem="Nothing was saved. Every week needs a deadline.")
+        for values in new:
+            store.set_course(*values)
+        log.event("courses_changed", courses=new)
+        return RedirectResponse(f"{admin_base}?done=courses", 303)
+
     async def admin_update(request: Request):
         require_admin(request)
         entry = require_entry(request)
         data = await _form(request)
-        clean, errors = await _validate(data, store.decrypt(entry))
+        clean, errors = await _validate(data, store.decrypt(entry), strict=False)
         if not errors:
             try:
                 store.update(entry["id"], **clean)
@@ -299,6 +388,9 @@ def create_app() -> Starlette:
         log.event("all_keys_deleted", count=count)
         return RedirectResponse(f"{admin_base}?done=deleted-all", 303)
 
+    def with_token() -> list[dict]:
+        return [e for e in store.all() if e["status"] != databricks.DELETED]
+
     async def admin_recheck(request: Request):
         require_admin(request)
         limit = asyncio.Semaphore(8)
@@ -309,14 +401,14 @@ def create_app() -> Starlette:
                 store.set_status(entry, status)
                 log.event("key_rechecked", student=entry["email"], before=entry["status"], after=status)
 
-        await asyncio.gather(*(recheck(e) for e in store.all()))
+        await asyncio.gather(*(recheck(e) for e in with_token()))
         return RedirectResponse(f"{admin_base}?done=checked", 303)
 
     async def admin_export(request: Request):
         require_admin(request)
-        log.event("tokens_exported", count=len(store.all()))
+        log.event("tokens_exported", count=len(with_token()))
         text = "\n".join(
-            f"[{e['email']}]\nhost  = https://{e['host']}\ntoken = {store.decrypt(e)}\n" for e in store.all()
+            f"[{e['email']}]\nhost  = https://{e['host']}\ntoken = {store.decrypt(e)}\n" for e in with_token()
         )
         return PlainTextResponse(
             text, headers={"Content-Disposition": 'attachment; filename="de2-students.databrickscfg"'}
@@ -375,8 +467,10 @@ def create_app() -> Starlette:
             Route("/hand-in/{secret}", submit, methods=["GET", "POST"]),
             Route("/me/{secret}", edit, methods=["GET", "POST"]),
             Route("/me/{secret}/delete", edit_delete, methods=["POST"]),
+            Route("/me/{secret}/hand-in/{week:int}", hand_in_week, methods=["POST"]),
             Route("/submissions/{secret}", submissions),
             Route(admin_path, admin),
+            Route(admin_path + "/courses", admin_courses, methods=["POST"]),
             Route(admin_path + "/recheck", admin_recheck, methods=["POST"]),
             Route(admin_path + "/export", admin_export, methods=["POST"]),
             Route(admin_path + "/delete-all", admin_delete_all, methods=["POST"]),

@@ -1,11 +1,15 @@
+import base64
 import json
 import re
+from datetime import datetime
 
+import httpx
 import pytest
 from cryptography.fernet import Fernet
 from starlette.testclient import TestClient
 
 import databricks
+import labs
 import mail
 from app import create_app
 
@@ -195,7 +199,11 @@ def test_student_updates_and_deletes(app, public):
     assert store.decrypt(store.all()[0]) == TOKEN2
     assert store.all()[0]["email"] == "anna@student.ceu.edu"
     assert public.post(f"{path}/delete").status_code == 200
-    assert store.all() == [] and public.get(path).status_code == 404
+    kept = store.all()[0]
+    assert store.decrypt(kept) == "" and kept["status"] == databricks.DELETED
+    assert "You deleted your token" in public.get(path).text
+    public.post(path, data={"host": HOST, "token": TOKEN})
+    assert store.decrypt(store.all()[0]) == TOKEN
 
 
 def test_admin_actions(app, public, admin, status):
@@ -258,3 +266,129 @@ def test_short_secret_stops_startup(app, monkeypatch):
     monkeypatch.setenv("DE2_ADMIN_SECRET", "short")
     with pytest.raises(RuntimeError):
         create_app()
+
+
+HOME = "/Users/anna+x@ceu.edu"
+COURSE = labs.DEFAULTS[1][0]
+SOLVED = "# Databricks notebook source\n# MAGIC %md\n# MAGIC Replace `<FILL_IN>`\n\n# COMMAND ----------\n\n# MAGIC %sql\n# MAGIC SELECT 1"
+BLANK = (
+    SOLVED
+    + "\n\n# COMMAND ----------\n\n# MAGIC %sql\n# MAGIC <FILL_IN>\n\n# COMMAND ----------\n\n<FILL-IN>"
+)
+
+
+@pytest.fixture
+def workspace(monkeypatch):
+    """A fake workspace: {path: source}. Folders follow from the paths."""
+    files = {
+        f"{HOME}/school/{COURSE}/03 Lab - Tables": BLANK,
+        f"{HOME}/school/{COURSE}/17 Lab (Bonus) - More": SOLVED,
+        f"{HOME}/school/{COURSE}/02 Demo - The Lab Environment": BLANK,
+        f"{HOME}/school/{COURSE}/Includes/data/a.csv": "x,y",
+        f"{HOME}/school/{COURSE}/Includes/images/a.png": "png",
+    }
+    state = {"files": files, "status": 200}
+
+    def handler(request):
+        assert request.url.host == HOST and request.headers["authorization"] == f"Bearer {TOKEN}"
+        if state["status"] != 200:
+            return httpx.Response(state["status"], json={"message": "no"})
+        call, path = request.url.path.removeprefix("/api/2.0/"), request.url.params.get("path")
+        if call == "preview/scim/v2/Me":
+            return httpx.Response(200, json={"userName": HOME.removeprefix("/Users/")})
+        if call == "workspace/export":
+            return httpx.Response(200, json={"content": base64.b64encode(files[path].encode()).decode()})
+        children = {}
+        for f in files:
+            if f.startswith(path + "/"):
+                name, _, rest = f.removeprefix(path + "/").partition("/")
+                kind = "DIRECTORY" if rest else "FILE" if "." in name else "NOTEBOOK"
+                children[name] = {"path": f"{path}/{name}", "object_type": kind, "language": "PYTHON"}
+        return httpx.Response(200, json={"objects": list(children.values())} if children else {})
+
+    real = httpx.AsyncClient
+    monkeypatch.setattr(
+        labs.httpx, "AsyncClient", lambda **kw: real(**kw | {"transport": httpx.MockTransport(handler)})
+    )
+    return state
+
+
+def set_deadline(app, deadline, week=1):
+    app.state.store.set_course(week, COURSE, deadline)
+
+
+def test_hand_in_labs(app, public, admin, workspace):
+    path = edit_path(hand_in(public))
+    set_deadline(app, "2099-01-01T23:59")
+    page = public.get(path).text
+    assert "Week 1" in page and "Week 2" in page and "Week 3" not in page  # week 3 has no course yet
+    page = public.post(f"{path}/hand-in/1").text
+    assert "1 of 2 labs still has placeholders" in page and "03 Lab - Tables: 2 cells to solve" in page
+    assert (
+        "Hand in again" in page and "late" not in page.split('id="week-1"')[1].split("</li>\n      <li id")[0]
+    )
+
+    workspace["files"][f"{HOME}/school/{COURSE}/03 Lab - Tables"] = SOLVED
+    assert "We copied 2 labs, with no placeholders left" in public.post(f"{path}/hand-in/1").text
+    stored = app.state.store.handins(1)[1][1]
+    files = app.state.store.handin_files(stored["id"])
+    assert set(files) == {
+        "03 Lab - Tables.python", "17 Lab (Bonus) - More.python",
+        "02 Demo - The Lab Environment.python", "Includes/data/a.csv",
+    }  # fmt: skip
+    assert base64.b64decode(files["03 Lab - Tables.python"]).decode() == SOLVED
+    assert "Week 1, " in admin.get(f"/de2-admin/{ADMIN}").text
+    assert "Labs of week 1" in public.get(f"/submissions/{LIST}").text
+    public.post(f"{path}/delete")
+    assert app.state.store.handins(1)
+    admin.post(f"/de2-admin/{ADMIN}/1/delete")
+    assert app.state.store.handins() == {}
+
+
+def test_after_the_deadline_only_the_first_hand_in(app, public, workspace):
+    path = edit_path(hand_in(public))
+    set_deadline(app, "2020-01-01T23:59")
+    assert ", late" in public.post(f"{path}/hand-in/1").text
+    r = public.post(f"{path}/hand-in/1")
+    assert r.status_code == 422 and "deadline has passed" in r.text and "Hand in again" not in r.text
+    assert public.post(f"{path}/hand-in/3").status_code == 404
+
+
+def test_failed_hand_in_stores_nothing(app, public, workspace):
+    path = edit_path(hand_in(public))
+    workspace["status"] = 403
+    assert "accept your token" in public.post(f"{path}/hand-in/1").text
+    workspace["status"] = 500
+    assert "Try again" in public.post(f"{path}/hand-in/1").text
+    workspace["status"] = 200
+    workspace["files"].clear()
+    assert "There is no folder called" in public.post(f"{path}/hand-in/1").text
+    assert app.state.store.handins() == {}
+
+
+def test_deadline_minute_is_included():
+    def at(text):
+        return datetime.fromisoformat(text).replace(tzinfo=labs.VIENNA)
+
+    assert not labs.is_past("2027-01-17T23:59", at("2027-01-17T23:59:59"))
+    assert labs.is_past("2027-01-17T23:59", at("2027-01-18T00:00:00"))
+
+
+def test_admin_changes_weeks(app, admin, public, workspace):
+    path = edit_path(hand_in(public))
+    url = f"/de2-admin/{ADMIN}/courses"
+    data = {f"folder-{w}": f"Course {w}" for w in range(1, 6)} | {
+        f"deadline-{w}": f"2027-03-0{w}T12:00" for w in range(1, 6)
+    }
+    assert "Weeks saved" in admin.post(url, data=data).text
+    page = public.get(path).text
+    assert "Course 3" in page and "Due Wednesday 3 March, 12:00" in page
+    assert admin.post(url, data=data | {"deadline-5": ""}).status_code == 422
+    assert app.state.store.courses()[4]["deadline"] == "2027-03-05T12:00"
+    assert public.post(url, data=data).status_code == 404
+
+
+def test_token_without_permissions_is_refused(app, public, status):
+    status["value"] = databricks.LIMITED
+    r = hand_in(public)
+    assert r.status_code == 422 and "workspace, jobs and scim" in r.text and app.state.store.all() == []

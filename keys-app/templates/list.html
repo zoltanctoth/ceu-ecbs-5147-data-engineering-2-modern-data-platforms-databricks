@@ -18,7 +18,7 @@
       <p class="status">{{ STATUS[e.status] }}</p>
       <p class="small">{{ e.email.split("@")[0] }}<wbr>@{{ e.email.split("@")[1] }}</p>
       <p class="small">{{ e.host.split(".")[0] }}</p>
-      <p class="small">{{ e.updated_at|when }}</p>
+      {% if e.weeks %}<p class="small">Labs of week {{ e.weeks|join(", ") }}</p>{% endif %}
     </li>
     {% endfor %}
   </ul>

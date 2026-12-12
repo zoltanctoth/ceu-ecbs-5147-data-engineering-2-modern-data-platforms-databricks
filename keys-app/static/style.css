@@ -57,7 +57,7 @@ button:disabled { opacity: 0.6; cursor: default; }
 .key-unchecked .groove, .key-empty .groove { display: none; }
 .key-empty .metal { stroke: #6d9389; stroke-dasharray: 5 6; }
 .key-unchecked .metal { stroke-dasharray: 5 6; }
-.key-rejected .swing, .key-no-workspace .swing { display: none; }
+.key-rejected .swing, .key-no-workspace .swing, .key-deleted .swing { display: none; }
 .swing { transform-origin: 40px 22px; }
 @media (prefers-reduced-motion: no-preference) {
   .arrive .swing { animation: hang 1.5s ease-out; }
@@ -88,6 +88,18 @@ button:disabled { opacity: 0.6; cursor: default; }
 .keep label { font-weight: 400; }
 .keep input { background: var(--paper); border-color: var(--ink); }
 
+.split button.primary { white-space: nowrap; }
+.labs { margin-top: 1.2rem; max-width: 40rem; }
+.labs > p + p { margin-top: 0.7rem; }
+.labs > ol { list-style: none; margin: 2rem 0 0; padding: 0; }
+.labs > ol > li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0.8rem 1.5rem; align-items: center; padding: 1.3rem 0; border-top: 2px solid #b9ccc6; }
+.labs li form { margin: 0; }
+.labs .error, .receipt { grid-column: 1 / -1; margin: 0; }
+.receipt { padding: 0.8rem 1rem; background: #f4f9f7; border-radius: 6px; }
+.receipt.fresh { background: var(--brass); }
+.receipt ul { margin-top: 0.4rem; padding-left: 1.2rem; }
+.split .labs + form { padding-top: 2rem; border-top: 2px solid #b9ccc6; }
+
 /* Submissions wall, made to be projected */
 .wall main { padding: clamp(1.5rem, 5vw, 4rem); }
 .wall header p { margin-top: 0.6rem; font-size: 1.2rem; }
@@ -111,6 +123,11 @@ button:disabled { opacity: 0.6; cursor: default; }
 .state-rejected, .state-no-workspace { color: var(--brick); font-weight: 650; }
 .entry { padding: 1.2rem; }
 .entry .tools { margin-top: 1.4rem; padding-top: 1.2rem; border-top: 2px solid var(--mist); }
+.courses { margin-top: 2rem; padding: 1.4rem 1.2rem; background: var(--paper); border-radius: 6px; }
+.courses .hint { margin: 0.4rem 0 1rem; max-width: 40rem; }
+.week { display: grid; grid-template-columns: 5rem minmax(0, 1fr) 15rem; gap: 0.8rem; align-items: center; margin-bottom: 0.6rem; }
+.week input { margin: 0; }
+.courses button { margin-top: 0.6rem; }
 .wipe { margin-top: 3rem; max-width: 32rem; }
 .wipe label { font-weight: 400; }
 
@@ -121,6 +138,7 @@ button:disabled { opacity: 0.6; cursor: default; }
   .split .key { width: 3.5rem; }
   .split .plate { margin: 0; }
   .entries summary { grid-template-columns: 1fr; gap: 0.1rem; }
+  .labs > ol > li, .week { grid-template-columns: 1fr; }
   .copy { flex-wrap: wrap; }
   .copy input { flex-basis: 100%; }
 }

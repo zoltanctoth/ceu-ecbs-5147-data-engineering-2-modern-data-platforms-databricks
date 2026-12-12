@@ -1,13 +1,17 @@
 """SQLite storage. Tokens are encrypted, edit links are stored only as hashes."""
 
 import hashlib
+import json
 import secrets
 import sqlite3
+import zlib
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 
 from cryptography.fernet import Fernet
+
+import labs
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS entries (
@@ -20,7 +24,23 @@ CREATE TABLE IF NOT EXISTS entries (
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     checked_at TEXT NOT NULL
-)
+);
+CREATE TABLE IF NOT EXISTS courses (
+    week INTEGER PRIMARY KEY,
+    folder TEXT NOT NULL,
+    deadline TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS handins (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    entry_id INTEGER NOT NULL,
+    week INTEGER NOT NULL,
+    folder TEXT NOT NULL,
+    late INTEGER NOT NULL,
+    labs TEXT NOT NULL,
+    files BLOB NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS handins_entry ON handins (entry_id, week)
 """
 
 
@@ -42,7 +62,11 @@ class Store:
         self.fernet = Fernet(key)
         path.parent.mkdir(parents=True, exist_ok=True)
         with self._db() as db:
-            db.execute(SCHEMA)
+            db.executescript(SCHEMA)
+            db.executemany(
+                "INSERT OR IGNORE INTO courses VALUES (?, ?, ?)",
+                [(week, *values) for week, values in labs.DEFAULTS.items()],
+            )
 
     @contextmanager
     def _db(self):
@@ -115,10 +139,55 @@ class Store:
             db.execute("UPDATE entries SET edit_hash = ? WHERE id = ?", (_hash(edit_token), entry_id))
         return edit_token
 
+    def forget_token(self, entry_id: int) -> None:
+        """Drop the token but keep the student, their link and what they handed in."""
+        with self._db() as db:
+            db.execute(
+                "UPDATE entries SET token = ?, status = 'deleted', updated_at = ? WHERE id = ?",
+                (self.fernet.encrypt(b""), _now(), entry_id),
+            )
+
+    def courses(self) -> list[dict]:
+        with self._db() as db:
+            return [dict(r) for r in db.execute("SELECT * FROM courses ORDER BY week")]
+
+    def set_course(self, week: int, folder: str, deadline: str) -> None:
+        with self._db() as db:
+            db.execute("UPDATE courses SET folder = ?, deadline = ? WHERE week = ?", (folder, deadline, week))
+
+    def add_handin(self, entry_id: int, week: int, folder: str, late: bool, found: list, files: dict) -> None:
+        blob = zlib.compress(json.dumps(files).encode())
+        with self._db() as db:
+            db.execute(
+                "INSERT INTO handins (entry_id, week, folder, late, labs, files, created_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (entry_id, week, folder, late, json.dumps(found), blob, _now()),
+            )
+
+    def handins(self, entry_id: int | None = None) -> dict[int, dict[int, dict]]:
+        """The latest hand-in of each week, without the files: {entry id: {week: hand-in}}."""
+        where, args = ("WHERE entry_id = ?", (entry_id,)) if entry_id is not None else ("", ())
+        latest: dict[int, dict[int, dict]] = {}
+        with self._db() as db:
+            rows = db.execute(
+                f"SELECT id, entry_id, week, folder, late, labs, created_at FROM handins {where} ORDER BY id",
+                args,
+            ).fetchall()
+        for r in rows:
+            latest.setdefault(r["entry_id"], {})[r["week"]] = dict(r) | {"labs": json.loads(r["labs"])}
+        return latest
+
+    def handin_files(self, handin_id: int) -> dict[str, str]:
+        with self._db() as db:
+            row = db.execute("SELECT files FROM handins WHERE id = ?", (handin_id,)).fetchone()
+        return json.loads(zlib.decompress(row["files"]))
+
     def delete(self, entry_id: int) -> None:
         with self._db() as db:
+            db.execute("DELETE FROM handins WHERE entry_id = ?", (entry_id,))
             db.execute("DELETE FROM entries WHERE id = ?", (entry_id,))
 
     def delete_all(self) -> None:
         with self._db() as db:
+            db.execute("DELETE FROM handins")
             db.execute("DELETE FROM entries")

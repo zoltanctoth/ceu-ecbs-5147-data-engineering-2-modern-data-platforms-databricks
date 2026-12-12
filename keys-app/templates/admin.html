@@ -11,7 +11,7 @@
     </div>
   </header>
 
-  {% set notes = {"saved": "Changes saved.", "deleted": "Key deleted.", "deleted-all": "All keys deleted.", "checked": "All keys checked."} %}
+  {% set notes = {"saved": "Changes saved.", "deleted": "Student deleted.", "deleted-all": "Everything deleted.", "checked": "All keys checked.", "courses": "Weeks saved."} %}
   {% if notes.get(done) %}<p class="note" role="status">{{ notes[done] }}</p>{% endif %}
   {% if problem %}<p class="note bad" role="alert">{{ problem }}</p>{% endif %}
   {% if new_link %}
@@ -20,6 +20,19 @@
     <div class="copy"><input id="link" readonly value="{{ new_link }}"><button type="button" data-copy="link">Copy link</button></div>
   </div>
   {% endif %}
+
+  <form method="post" action="{{ base }}/courses" class="courses">
+    <h2>Weeks and deadlines</h2>
+    <p class="hint">The course name must match the folder in the students' workspaces. Students don't see a week without a course. Deadlines are in Vienna time.</p>
+    {% for c in courses %}
+    <div class="week">
+      <b>Week {{ c.week }}</b>
+      <input name="folder-{{ c.week }}" value="{{ c.folder }}" aria-label="Course in week {{ c.week }}" placeholder="No course yet" maxlength="200" spellcheck="false">
+      <input name="deadline-{{ c.week }}" type="datetime-local" value="{{ c.deadline }}" aria-label="Deadline of week {{ c.week }}" required>
+    </div>
+    {% endfor %}
+    <button class="primary">Save weeks</button>
+  </form>
 
   {% if entries %}
   <ul class="entries">
@@ -32,6 +45,12 @@
           <span class="small">Updated {{ e.updated_at|when }}</span>
         </summary>
         <div class="entry">
+          <div class="field">
+            <b>Labs handed in</b>
+            {% for week, h in handins.get(e.id, {})|dictsort %}
+            <p>Week {{ week }}, {{ h.created_at|when }}{% if h.late %}, <span class="state-rejected">late</span>{% endif %}: {{ h.labs|length }} labs, {{ h.labs|sum(attribute="unsolved") }} cells not solved</p>
+            {% else %}<p class="hint">None yet</p>{% endfor %}
+          </div>
           <div class="field">
             <label for="shown-{{ e.id }}">Stored token</label>
             <div class="copy">
@@ -48,7 +67,7 @@
           </form>
           <div class="tools">
             <form method="post" action="{{ base }}/{{ e.id }}/new-link" data-confirm="Make a new personal link for {{ e.email }}? The old one stops working."><button>Make new personal link</button></form>
-            <form method="post" action="{{ base }}/{{ e.id }}/delete" data-confirm="Delete the key of {{ e.email }}?" class="danger"><button>Delete key</button></form>
+            <form method="post" action="{{ base }}/{{ e.id }}/delete" data-confirm="Delete {{ e.email }} with their key and all their hand-ins?" class="danger"><button>Delete student</button></form>
           </div>
         </div>
       </details>
@@ -56,8 +75,8 @@
     {% endfor %}
   </ul>
   <form method="post" action="{{ base }}/delete-all" class="danger wipe">
-    <label for="confirm">End of the course? Type <b>delete all</b> to remove every key.</label>
-    <div class="copy"><input id="confirm" name="confirm" autocomplete="off" required><button>Delete all keys</button></div>
+    <label for="confirm">End of the course? Type <b>delete all</b> to remove every key and hand-in.</label>
+    <div class="copy"><input id="confirm" name="confirm" autocomplete="off" required><button>Delete everything</button></div>
   </form>
   {% else %}
   <p class="lead">No keys yet. They show up here as soon as students hand them in.</p>

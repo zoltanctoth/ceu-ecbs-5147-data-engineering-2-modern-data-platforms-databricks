@@ -2,6 +2,7 @@
 !app.py
 !databricks.py
 !log.py
+!labs.py
 !mail.py
 !store.py
 !pyproject.toml

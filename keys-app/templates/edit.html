@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "base.html" import key, field %}
-{% block title %}Your Databricks key{% endblock %}
+{% block title %}Your labs{% endblock %}
 {% block body_class %}split{% endblock %}
 {% block body %}
 <aside class="board">
@@ -10,14 +10,16 @@
   </div>
 </aside>
 <main>
-  <h1>{% if saved == "new" %}Your key is handed in{% elif saved %}Your changes are saved{% else %}Your Databricks key{% endif %}</h1>
+  <h1>{% if saved == "new" %}Your key is handed in{% elif saved %}Your changes are saved{% else %}Your labs{% endif %}</h1>
+  {% if saved == "new" or entry.status != "working" or saved %}
   <p class="lead">
     {% if entry.status == "working" %}Databricks accepted it.
-    {% elif entry.status == "limited" %}Databricks accepted it, but its permissions are limited.
+    {% elif entry.status == "limited" %}Databricks accepted it, but it can't run your notebooks. Replace it below with one that has the scopes workspace, jobs and scim.
     {% elif entry.status == "unchecked" %}It is saved, but Databricks didn't answer when we checked it.
+    {% elif entry.status == "deleted" %}You deleted your token. Hand in a new one below to hand in labs.
     {% else %}It no longer works. Replace it below.{% endif %}
-    Last updated {{ entry.updated_at|when }}.
   </p>
+  {% endif %}
 
   {% if saved == "new" %}
   <div class="keep">
@@ -26,7 +28,37 @@
   </div>
   {% if mailed %}<p class="lead">We also sent it to {{ entry.email }}. If it isn't there in a few minutes, look in your spam folder.</p>{% endif %}
   {% else %}
-  <form method="post" data-busy="Checking with Databricks…">
+  <section class="labs">
+    <p>Solve every lab, bonus labs included. Replace each placeholder with your code, and add a comment in the same cell that says in your own words what it does. Then hand in the week here.</p>
+    <p>You can hand in as often as you like until the deadline, and the last one counts. After the deadline you can hand in only if you haven't yet, and it is marked late.</p>
+    <ol>
+      {% for w in weeks %}
+      <li id="week-{{ w.week }}">
+        <div>
+          <h2>Week {{ w.week }}</h2>
+          <p>{{ w.folder }}</p>
+          <p class="hint">{{ "The deadline was" if w.past else "Due" }} {{ w.deadline|deadline }}</p>
+        </div>
+        {% if w.open %}
+        <form method="post" action="/me/{{ link.rsplit('/', 1)[1] }}/hand-in/{{ w.week }}" data-busy="Copying your labs…">
+          <button {% if not w.handin %}class="primary"{% endif %}>{{ "Hand in again" if w.handin else "Hand in" }}</button>
+        </form>
+        {% endif %}
+        {% if problem and problem.week == w.week %}<p class="error" role="alert">{{ problem.text }}</p>{% endif %}
+        {% if w.handin %}
+        {% set blank = w.handin.labs|selectattr("unsolved")|list %}
+        <div class="receipt {% if handed_in == w.week|string %}fresh{% endif %}">
+          <p><b>Handed in {{ w.handin.created_at|when }}{% if w.handin.late %}, late{% endif %}.</b>
+            {% if blank %}{{ blank|length }} of {{ w.handin.labs|length }} labs still {{ "has" if blank|length == 1 else "have" }} placeholders in them:{% else %}We copied {{ w.handin.labs|length }} labs, with no placeholders left.{% endif %}</p>
+          {% if blank %}<ul>{% for lab in blank %}<li>{{ lab.name }}: {{ lab.unsolved }} {{ "cell" if lab.unsolved == 1 else "cells" }} to solve</li>{% endfor %}</ul>{% endif %}
+        </div>
+        {% endif %}
+      </li>
+      {% endfor %}
+    </ol>
+  </section>
+
+  <form method="post" action="/me/{{ link.rsplit('/', 1)[1] }}" data-busy="Checking with Databricks…">
     <h2>Change your key</h2>
     <p class="hint">Handed in by {{ entry.email }}</p>
     {{ field("host", "Workspace address", values.host, errors, "", "text", 'required inputmode="url" autocomplete="off" spellcheck="false"') }}

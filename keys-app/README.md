@@ -5,7 +5,7 @@ A Starlette app with a SQLite database. Students hand in a Databricks token, and
 | Page | Path | Shows tokens |
 | --- | --- | --- |
 | Hand-in form | `/hand-in/<form secret>` | No |
-| A student's own entry | `/me/<personal link>` | No |
+| A student's own labs and key | `/me/<personal link>` | No |
 | Submissions | `/submissions/<list secret>` | No |
 | Admin | `/de2-admin/<admin secret>` | On request |
 
@@ -15,6 +15,15 @@ A Starlette app with a SQLite database. Students hand in a Databricks token, and
 - A token is checked with one read-only call to the workspace. Only Databricks workspace addresses are contacted.
 - The admin page answers only on `DE2_ADMIN_HOST`.
 - The secrets are part of the URLs, so keep the web server's own access log off. The app writes its own log instead.
+
+## Handing in labs
+
+- Each week has a course, which is the name of a folder in the student's workspace, and a deadline. Both are set on the admin page. `labs.py` has the starting values.
+- Handing in copies the whole course folder into the database, images left out. Every hand-in is kept, and the latest one counts.
+- Until the deadline students can hand in any number of times. After it, only those who haven't handed in that week yet, and it is marked late.
+- Labs are the notebooks whose name starts with `Lab`, after an optional number. The receipt lists cells that still have a `<FILL_IN>` placeholder.
+- A token needs the scopes `workspace`, `jobs` and `scim`.
+- A student who deletes their key keeps their link and hand-ins. Deleting a student on the admin page removes everything.
 
 ## Run it locally
 
